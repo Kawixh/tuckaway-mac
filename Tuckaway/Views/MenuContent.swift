@@ -1,0 +1,40 @@
+import SwiftUI
+
+struct MenuContent: View {
+    @Bindable var model: AppModel
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Text(model.statusText)
+
+        Button("Organize Now") { model.organizeNow() }
+            .keyboardShortcut("o")
+            .disabled(model.folders.isEmpty)
+
+        Toggle("Dry Run", isOn: $model.dryRun)
+
+        if !model.activity.isEmpty {
+            Menu(model.dryRun ? "Would Move" : "Recently Moved") {
+                ForEach(model.activity.prefix(10)) { item in
+                    Button("\(short(item.fileName)) → \(item.category)") { model.reveal(item) }
+                }
+            }
+        }
+
+        Divider()
+
+        Button("Settings…") {
+            // A menu bar app is never frontmost, so bring it forward or the window opens behind others.
+            NSApp.activate()
+            openSettings()
+        }
+        .keyboardShortcut(",")
+
+        Button("Quit Tuckaway") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+
+    private func short(_ name: String) -> String {
+        name.count <= 24 ? name : name.prefix(21) + "…"
+    }
+}
