@@ -1,0 +1,136 @@
+import Foundation
+
+/// The parts of OpenRouter's API Tuckaway uses. Listing models and providers needs no key.
+enum OpenRouter {
+    struct Model: Codable, Hashable, Sendable, Identifiable {
+        struct Pricing: Codable, Hashable, Sendable {
+            /// Dollars per token, as a decimal string.
+            var prompt: String
+
+            /// "$0.15 / 1M input" style, or nil for routers with no fixed price.
+            var label: String? {
+                guard let perToken = Double(prompt), perToken >= 0 else { return nil }
+                if perToken == 0 { return "Free" }
+                return "\((perToken * 1_000_000).formatted(.currency(code: "USD").precision(.fractionLength(0...2)))) / 1M input"
+            }
+        }
+
+        struct Reasoning: Codable, Hashable, Sendable {
+            /// Nil means every effort is accepted.
+            var supportedEfforts: [String]?
+            var mandatory: Bool?
+        }
+
+        var id: String
+        var name: String
+        var pricing: Pricing?
+        var supportedParameters: [String]?
+        var reasoning: Reasoning?
+
+        /// Effort levels to offer, or nil when the model doesn't reason.
+        var efforts: [String]? {
+            guard reasoning != nil || supportedParameters?.contains("reasoning") == true else { return nil }
+            let all = reasoning?.supportedEfforts ?? ["minimal", "low", "medium", "high", "xhigh"]
+            let canTurnOff = reasoning?.mandatory != true && !all.contains("none")
+            return (canTurnOff ? ["none"] : []) + all
+        }
+
+        var supportsStructuredOutput: Bool { supportedParameters?.contains("structured_outputs") == true }
+
+        var price: String? { pricing?.label }
+    }
+
+    struct Endpoint: Decodable, Hashable, Sendable, Identifiable {
+        var providerName: String
+        /// The slug provider routing takes, e.g. "deepinfra/fp8".
+        var tag: String
+        var pricing: Model.Pricing?
+
+        var id: String { tag }
+    }
+
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    private static let base = URL(string: "https://openrouter.ai/api/v1")!
+
+    private static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }()
+
+    static func models() async throws -> [Model] {
+        struct Page: Decodable { let data: [Model] }
+        return try await get(base.appending(path: "models"), as: Page.self).data
+    }
+
+    static func endpoints(for modelID: String) async throws -> [Endpoint] {
+        struct Page: Decodable {
+            struct Body: Decodable { let endpoints: [Endpoint] }
+            let data: Body
+        }
+        // Model ids are "author/slug", which is exactly the path OpenRouter wants.
+        return try await get(base.appending(path: "models/\(modelID)/endpoints"), as: Page.self).data.endpoints
+    }
+
+    /// Sends one chat request and returns the reply text.
+    static func complete(system: String, user: String, schema: [String: Any]?, config: AIConfig, apiKey: String) async throws -> String {
+        guard let model = config.model else { throw Failure(message: "Choose an OpenRouter model in Settings → General.") }
+        var body: [String: Any] = [
+            "model": model.id,
+            "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
+        ]
+        if let schema, model.supportsStructuredOutput {
+            body["response_format"] = ["type": "json_schema", "json_schema": ["name": "sort_plan", "strict": true, "schema": schema]]
+        }
+        if let effort = config.effort { body["reasoning"] = ["effort": effort] }
+        if let tag = config.endpoint { body["provider"] = ["order": [tag], "allow_fallbacks": false] }
+
+        var request = URLRequest(url: base.appending(path: "chat/completions"), timeoutInterval: 120)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Tuckaway", forHTTPHeaderField: "X-OpenRouter-Title")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        struct Reply: Decodable {
+            struct Choice: Decodable {
+                struct Message: Decodable { let content: String? }
+                let message: Message
+            }
+            let choices: [Choice]
+        }
+        let reply = try await send(request, as: Reply.self)
+        guard let content = reply.choices.first?.message.content, !content.isEmpty else {
+            throw Failure(message: "The model sent an empty reply. Try a lower reasoning effort.")
+        }
+        return content
+    }
+
+    private static func get<T: Decodable>(_ url: URL, as type: T.Type) async throws -> T {
+        try await send(URLRequest(url: url, timeoutInterval: 30), as: type)
+    }
+
+    private struct ErrorBody: Decodable {
+        struct Detail: Decodable { let message: String }
+        let error: Detail
+    }
+
+    private static func send<T: Decodable>(_ request: URLRequest, as type: T.Type) async throws -> T {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            switch status {
+            case 401: throw Failure(message: "OpenRouter didn't accept the API key.")
+            case 402: throw Failure(message: "Your OpenRouter account is out of credits.")
+            default:
+                let detail = (try? decoder.decode(ErrorBody.self, from: data))?.error.message ?? "HTTP \(status)"
+                throw Failure(message: "OpenRouter: \(detail)")
+            }
+        }
+        return try decoder.decode(type, from: data)
+    }
+}
