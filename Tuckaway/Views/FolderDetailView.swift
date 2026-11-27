@@ -11,6 +11,7 @@ struct FolderDetailView: View {
     @State private var isComplete = false
     @State private var isScanning = false
     @State private var scanFailed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Form {
@@ -62,7 +63,7 @@ struct FolderDetailView: View {
                     } else if stats == nil {
                         Text("Looking for files…").foregroundStyle(.secondary)
                     }
-                    ForEach(stats?.categories.sorted { $0.value.bytes > $1.value.bytes } ?? [], id: \.key) { category, tally in
+                    ForEach(categories, id: \.key) { category, tally in
                         LabeledContent {
                             Text("\(tally.files.formatted()) \(tally.files == 1 ? "file" : "files") · \(tally.bytes.formatted(.byteCount(style: .file)))")
                                 .monospacedDigit()
@@ -84,8 +85,15 @@ struct FolderDetailView: View {
             }
         }
         .formStyle(.grouped)
+        // Categories slide into their new order as the tally grows, instead of jumping.
+        .animation(reduceMotion ? nil : .snappy, value: categories.map(\.key))
         .navigationTitle(folder.name)
         .task(id: refreshKey) { await scan() }
+    }
+
+    /// Biggest first.
+    private var categories: [(key: Category, value: FolderStats.Tally)] {
+        stats?.categories.sorted { $0.value.bytes > $1.value.bytes } ?? []
     }
 
     private func scan() async {
