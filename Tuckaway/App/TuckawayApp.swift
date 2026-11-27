@@ -13,5 +13,6 @@ struct TuckawayApp: App {
         Settings {
             SettingsView(model: model)
         }
+        .windowResizability(.contentMinSize)
     }
 }
