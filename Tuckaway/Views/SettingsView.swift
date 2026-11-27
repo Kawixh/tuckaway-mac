@@ -37,7 +37,10 @@ struct SettingsView: View {
             .toolbar(removing: .sidebarToggle)
         } detail: {
             if let folder = selectedFolder, let index = model.folders.firstIndex(of: folder) {
-                FolderDetailView(folder: $model.folders[index], refreshKey: model.activity.first?.id) { remove(folder) }
+                FolderDetailView(
+                    folder: $model.folders[index], refreshKey: model.activity.first?.id,
+                    ai: model.ai, aiError: model.aiErrors[folder.id]
+                ) { remove(folder) }
                     .id(folder.id)
             } else {
                 GeneralSettingsView(model: model)
@@ -86,6 +89,7 @@ private struct GeneralSettingsView: View {
                 Text("Lists what would move in the menu bar without moving anything.")
                     .foregroundStyle(.secondary)
             }
+            AISettingsSection(model: model)
             if model.folders.isEmpty {
                 Section {
                     Text("Add a folder with the + button and Tuckaway sorts its files into Images, Documents, Archives and more.")

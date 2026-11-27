@@ -4,6 +4,8 @@ struct FolderDetailView: View {
     @Binding var folder: WatchedFolder
     /// Changes whenever files move, so the numbers stay current.
     let refreshKey: UUID?
+    let ai: AIConfig
+    let aiError: String?
     let onRemove: () -> Void
 
     @State private var stats: FolderStats?
@@ -32,6 +34,8 @@ struct FolderDetailView: View {
                      : "Sorts files at the top level and leaves subfolders as they are.")
                     .foregroundStyle(.secondary)
             }
+
+            aiSection
 
             Section {
                 if scanFailed {
@@ -89,6 +93,51 @@ struct FolderDetailView: View {
         .animation(reduceMotion ? nil : .snappy, value: categories.map(\.key))
         .navigationTitle(folder.name)
         .task(id: refreshKey) { await scan() }
+    }
+
+    private var aiSection: some View {
+        Section {
+            Toggle("Sort with AI", isOn: Binding(
+                get: { folder.aiSort != nil },
+                set: { folder.aiSort = $0 ? WatchedFolder.AISort() : nil }
+            ))
+            if let sort = folder.aiSort {
+                Picker("AI creates", selection: Binding(
+                    get: { sort.style },
+                    set: { folder.aiSort?.style = $0 }
+                )) {
+                    Text("Subfolders inside categories").tag(WatchedFolder.AISort.Style.subfolders)
+                    Text("Its own folders").tag(WatchedFolder.AISort.Style.ownFolders)
+                }
+                Toggle("Read text inside files", isOn: Binding(
+                    get: { sort.readsContents },
+                    set: { folder.aiSort?.readsContents = $0 }
+                ))
+                if let aiError {
+                    Label(aiError, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                }
+            }
+        } header: {
+            Text("AI Sorting")
+        } footer: {
+            Text(aiFooter).foregroundStyle(.secondary)
+        }
+    }
+
+    private var aiFooter: String {
+        guard let sort = folder.aiSort else {
+            return "AI names folders by what files are about, like Documents/Invoices or Taxes 2025."
+        }
+        let example = sort.style == .subfolders
+            ? "Files go into folders like Documents/Invoices and Images/Screenshots."
+            : "AI picks folders like Taxes 2025 and Travel instead of Images and Documents."
+        let source = sort.readsContents ? "names and the start of PDFs and text files" : "names"
+        let route = switch ai.provider {
+        case .apple: "Apple Intelligence reads file \(source) on this Mac."
+        case .openRouter: "File \(source) are sent to OpenRouter (\(ai.model?.name ?? "no model chosen yet"))."
+        }
+        return "\(example) \(route) Pick the AI in General."
     }
 
     /// Biggest first.
