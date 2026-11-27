@@ -22,88 +22,89 @@ struct PreviewSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
-            results
+            Form {
+                Section {
+                    Picker("Sort", selection: $draft.depth) {
+                        Text("Top level only").tag(WatchedFolder.Depth.thisFolderOnly)
+                        Text("Include subfolders").tag(WatchedFolder.Depth.deep)
+                    }
+                    if model.ai.isOn {
+                        Picker("Folders", selection: aiChoice) {
+                            Text("By file type").tag(AIChoice.off)
+                            Text("AI, inside each type").tag(AIChoice.subfolders)
+                            Text("AI, by topic").tag(AIChoice.ownFolders)
+                        }
+                        if draft.aiSort != nil {
+                            Toggle("Read text inside files", isOn: Binding(
+                                get: { draft.aiSort?.readsContents ?? false },
+                                set: { draft.aiSort?.readsContents = $0 }
+                            ))
+                        }
+                    }
+                } header: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isNew ? "Add \(draft.name)?" : "Preview Changes to \(draft.name)")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("Nothing moves until you confirm.")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.bottom, 8)
+                }
+                results
+            }
+            .formStyle(.grouped)
             Divider()
             footer
         }
-        .frame(minWidth: 560, idealWidth: 620, minHeight: 520, idealHeight: 600)
+        .frame(width: 560)
+        .frame(minHeight: 420, idealHeight: 560)
         .task(id: draft) { await refresh() }
     }
 
     // MARK: - Layout
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(isNew ? "Add \(draft.name)?" : "Preview Changes to \(draft.name)")
-                    .font(.headline)
-                Text("Nothing moves until you confirm.")
-                    .foregroundStyle(.secondary)
-            }
-            Form {
-                Picker("Sort", selection: $draft.depth) {
-                    Text("Top level only").tag(WatchedFolder.Depth.thisFolderOnly)
-                    Text("Include subfolders").tag(WatchedFolder.Depth.deep)
-                }
-                if model.ai.isOn {
-                    Picker("Folders", selection: aiChoice) {
-                        Text("By file type").tag(AIChoice.off)
-                        Text("AI, inside each type").tag(AIChoice.subfolders)
-                        Text("AI, by topic").tag(AIChoice.ownFolders)
-                    }
-                    if draft.aiSort != nil {
-                        Toggle("Read text inside files", isOn: Binding(
-                            get: { draft.aiSort?.readsContents ?? false },
-                            set: { draft.aiSort?.readsContents = $0 }
-                        ))
-                    }
-                }
-            }
-            .formStyle(.columns)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
+    /// Status and moves as sections of the same form, so everything scrolls together.
     @ViewBuilder private var results: some View {
         if let failure {
-            ContentUnavailableView {
-                Label("Couldn't Preview", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(failure)
-            } actions: {
+            Section {
+                Label(failure, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
                 Button("Try Again") { Task { await refresh() } }
             }
         } else if let plan, stage == nil {
             if plan.moves.isEmpty {
-                ContentUnavailableView(
-                    "Already Tidy", systemImage: "checkmark.circle",
-                    description: Text("Nothing in \(draft.name) would move. New files will be sorted as they arrive.")
-                )
+                Section {
+                    Label {
+                        Text("Nothing would move")
+                        Text("Everything in \(draft.name) is already where it belongs. New files are sorted as they arrive.")
+                    } icon: {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                }
             } else {
-                List {
-                    ForEach(groups(plan), id: \.folder) { group in
-                        Section {
-                            ForEach(group.moves, id: \.source) { move in
-                                MoveRow(move: move, root: plan.root)
-                            }
-                        } header: {
-                            Label {
-                                Text(group.folder)
-                                Text("\(group.moves.count)").monospacedDigit().foregroundStyle(.secondary)
-                            } icon: {
-                                Image(systemName: "folder")
-                            }
+                ForEach(groups(plan), id: \.folder) { group in
+                    Section {
+                        ForEach(group.moves, id: \.source) { move in
+                            MoveRow(move: move, root: plan.root)
+                        }
+                    } header: {
+                        HStack {
+                            Label(group.folder, systemImage: "folder")
+                            Spacer()
+                            Text(group.moves.count, format: .number).monospacedDigit()
                         }
                     }
                 }
-                .listStyle(.inset)
             }
         } else {
-            ProgressView(progressText)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Section {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(progressText).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
@@ -154,10 +155,11 @@ struct PreviewSheet: View {
 
     private var summary: String {
         guard let plan, stage == nil, failure == nil else { return "" }
+        guard !plan.moves.isEmpty else { return "" }
         let folders = Set(plan.moves.map { $0.destination.deletingLastPathComponent() }).count
         var text = "\(plan.moves.count.formatted()) \(plan.moves.count == 1 ? "file" : "files") into \(folders.formatted()) \(folders == 1 ? "folder" : "folders")"
-        if plan.usedAI, plan.fileCount > plan.moves.count {
-            text += ". AI previewed the first \(plan.moves.count) of \(plan.fileCount.formatted()) files"
+        if plan.usedAI, plan.fileCount > Preview.aiLimit {
+            text += ". AI looked at the first \(Preview.aiLimit) of \(plan.fileCount.formatted()) files"
         }
         return text
     }
