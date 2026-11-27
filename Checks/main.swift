@@ -1,4 +1,4 @@
-// Self-check for the organizer. Run: Checks/run.sh
+// Self-check for the organizer and scanner. Run: Checks/run.sh
 import Foundation
 
 let fm = FileManager.default
@@ -33,3 +33,11 @@ assert(Organizer.organize(root, deep: false, dryRun: false, now: later).moves.is
 let deep = Organizer.organize(root, deep: true, dryRun: false, now: later)
 assert(deep.moves.count == 1 && exists("sub/Images/i.jpg"), "deep organizes subfolders")
 print("Organizer checks passed")
+
+// Scanner counts every file and folder below the root.
+try! Data(count: 5000).write(to: root.appending(path: "Images/big.png"))
+let stats = FolderScanner.scan(root)
+assert(stats.files == 12 && stats.folders == 10, "scanner counts files and folders, got \(stats.files) files, \(stats.folders) folders")
+assert(stats.categories[.images]?.files == 4 && stats.categories[.images]!.bytes >= 5000, "scanner tallies categories")
+assert(stats.categories[.other]?.files == 2, "partial downloads count as other")
+print("Scanner checks passed")

@@ -3,5 +3,5 @@
 set -e
 cd "$(dirname "$0")/.."
 out="$(mktemp -d)"
-swiftc Tuckaway/Models/Category.swift Tuckaway/Services/Organizer.swift Checks/main.swift -o "$out/check"
+swiftc Tuckaway/Models/Category.swift Tuckaway/Services/Organizer.swift Tuckaway/Models/WatchedFolder.swift Tuckaway/Services/FolderScanner.swift Checks/main.swift -o "$out/check"
 "$out/check"
