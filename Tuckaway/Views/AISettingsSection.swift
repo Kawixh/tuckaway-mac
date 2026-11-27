@@ -8,46 +8,61 @@ struct AISettingsSection: View {
 
     var body: some View {
         Section {
-            Picker("Sort with", selection: $model.ai.provider) {
-                Text("Apple Intelligence").tag(AIConfig.Provider.apple)
-                Text("OpenRouter").tag(AIConfig.Provider.openRouter)
-            }
-
-            switch model.ai.provider {
-            case .apple:
-                LabeledContent("Status", value: AISorter.appleStatus ?? "Ready")
-            case .openRouter:
-                SecureField("API key", text: $model.openRouterKey, prompt: Text("sk-or-…"))
-                LabeledContent("Model") {
-                    HStack {
-                        Text(model.ai.model?.name ?? "None").foregroundStyle(.secondary)
-                        Button("Choose…") { isPickingModel = true }
-                    }
-                }
-                if let chosen = model.ai.model {
-                    providerPicker
-                        .task(id: chosen.id) {
-                            endpoints = nil
-                            endpoints = (try? await OpenRouter.endpoints(for: chosen.id)) ?? []
-                        }
-                    if let efforts = chosen.efforts {
-                        Picker("Reasoning", selection: $model.ai.effort) {
-                            Text("Model default").tag(String?.none)
-                            ForEach(efforts, id: \.self) { Text(effortName($0)).tag(Optional($0)) }
-                        }
-                    }
-                }
-            }
+            Toggle("Sort with AI", isOn: $model.ai.isOn)
+            if model.ai.isOn { providerRows }
         } header: {
             Text("AI Sorting")
         } footer: {
             Text(footer).foregroundStyle(.secondary)
         }
         .sheet(isPresented: $isPickingModel) {
-            ModelPickerView(currentID: model.ai.model?.id) { picked in
+            ModelPickerView(currentID: model.ai.model?.id) { picked, provider in
                 model.ai.model = picked
-                model.ai.endpoint = nil
+                model.ai.endpoint = provider
                 if let effort = model.ai.effort, picked.efforts?.contains(effort) != true { model.ai.effort = nil }
+            }
+        }
+    }
+
+    @ViewBuilder private var providerRows: some View {
+        Picker("Runs on", selection: $model.ai.provider) {
+            Text("This Mac (Apple Intelligence)").tag(AIConfig.Provider.apple)
+            Text("OpenRouter (cloud)").tag(AIConfig.Provider.openRouter)
+        }
+
+        switch model.ai.provider {
+        case .apple:
+            LabeledContent("Status", value: AISorter.appleStatus ?? "Ready")
+        case .openRouter:
+            SecureField("API key", text: $model.openRouterKey, prompt: Text("sk-or-…"))
+            LabeledContent {
+                Button(model.ai.model == nil ? "Choose…" : "Change…") { isPickingModel = true }
+            } label: {
+                Text("Model")
+                if let chosen = model.ai.model {
+                    Text([chosen.name, chosen.price.map { "\($0) per 1M input tokens" }].compactMap(\.self).joined(separator: " · "))
+                } else {
+                    Text("None chosen yet")
+                }
+            }
+            if let chosen = model.ai.model {
+                providerPicker
+                    .task(id: chosen.id) {
+                        endpoints = nil
+                        let loaded = (try? await OpenRouter.endpoints(for: chosen.id)) ?? []
+                        endpoints = loaded
+                        // A provider picked through search is a bare slug ("deepinfra"); use its listed tag ("deepinfra/turbo").
+                        if let saved = model.ai.endpoint, !loaded.contains(where: { $0.tag == saved }),
+                           let match = loaded.first(where: { $0.tag.hasPrefix(saved + "/") }) {
+                            model.ai.endpoint = match.tag
+                        }
+                    }
+                if let efforts = chosen.efforts {
+                    Picker("Reasoning", selection: $model.ai.effort) {
+                        Text("Model default").tag(String?.none)
+                        ForEach(efforts, id: \.self) { Text(effortName($0)).tag(Optional($0)) }
+                    }
+                }
             }
         }
     }
@@ -71,7 +86,10 @@ struct AISettingsSection: View {
     }
 
     private var footer: String {
-        switch model.ai.provider {
+        guard model.ai.isOn else {
+            return "Folders sort by file type. Turn this on to let AI name folders by what files are about, then choose which folders use it."
+        }
+        return switch model.ai.provider {
         case .apple: "Runs on this Mac. File names and text never leave it."
         case .openRouter: "File names, and text from files when a folder allows it, are sent to OpenRouter and the model's provider."
         }

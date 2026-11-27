@@ -7,12 +7,18 @@ enum OpenRouter {
             /// Dollars per token, as a decimal string.
             var prompt: String
 
-            /// "$0.15 / 1M input" style, or nil for routers with no fixed price.
-            var label: String? {
-                guard let perToken = Double(prompt), perToken >= 0 else { return nil }
-                if perToken == 0 { return "Free" }
-                return "\((perToken * 1_000_000).formatted(.currency(code: "USD").precision(.fractionLength(0...2)))) / 1M input"
+            /// Dollars per million input tokens, or nil for routers with no fixed price.
+            var dollarsPerMillion: Double? {
+                Double(prompt).flatMap { $0 >= 0 ? $0 * 1_000_000 : nil }
             }
+
+            /// "$0.15" or "Free".
+            var perMillion: String? {
+                dollarsPerMillion.map { $0 == 0 ? "Free" : $0.formatted(.currency(code: "USD").precision(.fractionLength(0...2))) }
+            }
+
+            /// "$0.15 / 1M input" style, for a provider menu.
+            var label: String? { perMillion.map { $0 == "Free" ? $0 : "\($0) / 1M input" } }
         }
 
         struct Reasoning: Codable, Hashable, Sendable {
@@ -37,7 +43,22 @@ enum OpenRouter {
 
         var supportsStructuredOutput: Bool { supportedParameters?.contains("structured_outputs") == true }
 
-        var price: String? { pricing?.label }
+        /// The lab's name: "Google" from "Google: Gemini 4", else the id's author.
+        var lab: String {
+            if let colon = name.firstIndex(of: ":") { return String(name[..<colon]) }
+            return String(id.split(separator: "/").first ?? Substring(id))
+        }
+
+        /// The name without the lab in front: "Gemini 4" from "Google: Gemini 4".
+        var shortName: String {
+            guard let colon = name.firstIndex(of: ":") else { return name }
+            return name[name.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        }
+
+        var price: String? { pricing?.perMillion }
+
+        /// Unknown prices sort last.
+        var sortPrice: Double { pricing?.dollarsPerMillion ?? .infinity }
     }
 
     struct Endpoint: Decodable, Hashable, Sendable, Identifiable {
@@ -65,6 +86,27 @@ enum OpenRouter {
     static func models() async throws -> [Model] {
         struct Page: Decodable { let data: [Model] }
         return try await get(base.appending(path: "models"), as: Page.self).data
+    }
+
+    struct Provider: Decodable, Hashable, Sendable {
+        var name: String
+        var slug: String
+    }
+
+    static func providers() async throws -> [Provider] {
+        struct Page: Decodable { let data: [Provider] }
+        return try await get(base.appending(path: "providers"), as: Page.self).data
+    }
+
+    /// Ids of the models one provider serves.
+    static func modelIDs(servedBy slug: String) async throws -> Set<String> {
+        struct Page: Decodable {
+            struct Entry: Decodable { let id: String }
+            let data: [Entry]
+        }
+        var url = base.appending(path: "models")
+        url.append(queryItems: [URLQueryItem(name: "providers", value: slug)])
+        return Set(try await get(url, as: Page.self).data.map(\.id))
     }
 
     static func endpoints(for modelID: String) async throws -> [Endpoint] {
