@@ -1,4 +1,4 @@
-// Self-check for the organizer and scanner. Run: Checks/run.sh
+// Self-check for the organizer, scanner and AI sorting helpers. Run: Checks/run.sh
 import Foundation
 
 let fm = FileManager.default
@@ -41,3 +41,25 @@ assert(stats.files == 12 && stats.folders == 10, "scanner counts files and folde
 assert(stats.categories[.images]?.files == 4 && stats.categories[.images]!.bytes >= 5000, "scanner tallies categories")
 assert(stats.categories[.other]?.files == 2, "partial downloads count as other")
 print("Scanner checks passed")
+
+
+// AI placements: folder names are made safe, and bad ones fall back to the category.
+assert(AISorter.clean(" Taxes/2025: ") == "Taxes-2025", "slashes and colons become dashes")
+assert(AISorter.clean("..") == nil && AISorter.clean("") == nil, "empty and dot names are refused")
+assert(AISorter.folder(for: .documents, pick: "Invoices", style: .subfolders) == "Documents/Invoices", "subfolders sit inside the category")
+assert(AISorter.folder(for: .documents, pick: "Taxes", style: .ownFolders) == "Taxes", "own folders are top level")
+assert(AISorter.folder(for: .images, pick: "../..", style: .ownFolders) == "Images", "unusable names fall back to the category")
+assert(AISorter.folder(for: .installers, pick: "Installer", style: .subfolders) == "Installers", "type names are not subfolders")
+assert(AISorter.parse("Sure! {\"files\":[{\"index\":0,\"folder\":\"Receipts\"}]} done") == [0: "Receipts"], "JSON is found inside chatter")
+assert(AISorter.parse("no json").isEmpty, "unreadable replies give nothing")
+
+// AI moves: a marked folder is never sorted again, even in deep mode.
+touch("ai/scan_001.pdf")
+let ai = root.appending(path: "ai")
+let file = ai.appending(path: "scan_001.pdf")
+let aiMoves = Organizer.move([(file, "Taxes 2025")], dryRun: false, markFolders: true)
+assert(aiMoves.count == 1 && exists("ai/Taxes 2025/scan_001.pdf"), "AI folder gets the file")
+assert(Organizer.isSorted(ai.appending(path: "Taxes 2025")), "AI folder is marked")
+assert(Organizer.candidates(in: ai, deep: true, now: later).files.isEmpty, "deep mode skips marked folders")
+assert(Organizer.existingFolders(in: ai, style: .ownFolders) == ["Taxes 2025"], "existing folders are offered to the AI")
+print("AI sorting checks passed")

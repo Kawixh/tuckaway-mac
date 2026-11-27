@@ -14,64 +14,120 @@ enum Organizer {
         var deferred = false
     }
 
+    /// A loose file waiting to be sorted.
+    struct Candidate: Sendable {
+        let url: URL
+        let category: Category
+    }
+
     /// Files touched more recently than this are skipped, so half-copied files stay put.
     static let settleTime: TimeInterval = 2
 
+    /// Extended attribute on folders Tuckaway files things into, so they are never sorted again.
+    private static let sortedMark = "com.kawish.Tuckaway.sorted"
     private static let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .attributeModificationDateKey]
     private static let log = Logger(subsystem: "com.kawish.Tuckaway", category: "organizer")
 
     /// Moves each loose file in `dir` into its category folder. A dry run only reports the moves.
     static func organize(_ dir: URL, deep: Bool, dryRun: Bool, now: Date = .now) -> Result {
-        let fm = FileManager.default
-        var result = Result()
-        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles) else {
-            return result
-        }
-        var claimed = Set<String>() // destinations picked this pass, so dry runs report unique names too
+        let found = candidates(in: dir, deep: deep, now: now)
+        let moves = move(found.files.map { ($0.url, $0.category.rawValue) }, dryRun: dryRun, markFolders: false)
+        return Result(moves: moves, deferred: found.deferred)
+    }
+
+    /// Loose files in `dir` (and its unsorted subfolders when `deep`) that are ready to move.
+    static func candidates(in dir: URL, deep: Bool, now: Date = .now) -> (files: [Candidate], deferred: Bool) {
+        guard let items = try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles
+        ) else { return ([], false) }
+        var files: [Candidate] = []
+        var deferred = false
 
         for item in items {
             let values = try? item.resourceValues(forKeys: keys)
             if values?.isDirectory == true, values?.isPackage != true {
-                if deep, !Category.folderNames.contains(item.lastPathComponent) {
-                    let sub = organize(item, deep: true, dryRun: dryRun, now: now)
-                    result.moves += sub.moves
-                    result.deferred = result.deferred || sub.deferred
+                if deep, !isSorted(item) {
+                    let sub = candidates(in: item, deep: true, now: now)
+                    files += sub.files
+                    deferred = deferred || sub.deferred
                 }
                 continue
             }
             if let changed = values?.attributeModificationDate, now.timeIntervalSince(changed) < settleTime {
-                result.deferred = true
+                deferred = true
                 continue
             }
-            guard let category = Category(fileURL: item) else { continue }
+            if let category = Category(fileURL: item) { files.append(Candidate(url: item, category: category)) }
+        }
+        return (files, deferred)
+    }
 
-            let folder = dir.appending(path: category.rawValue, directoryHint: .isDirectory)
-            let target = freeName(for: item.lastPathComponent, in: folder, claimed: &claimed)
+    /// Moves each file into `folder`, a path relative to the file's own folder.
+    /// `markFolders` marks the top folder created so later passes leave it alone.
+    static func move(_ placements: [(file: URL, folder: String)], dryRun: Bool, markFolders: Bool) -> [Move] {
+        let fm = FileManager.default
+        var moves: [Move] = []
+        var claimed = Set<String>() // destinations picked this pass, so dry runs report unique names too
+
+        for (file, folderPath) in placements {
+            let parent = file.deletingLastPathComponent()
+            let folder = parent.appending(path: folderPath, directoryHint: .isDirectory)
+            let target = freeName(for: file.lastPathComponent, in: folder, claimed: &claimed)
             if !dryRun {
                 do {
                     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-                    try fm.moveItem(at: item, to: target)
+                    if markFolders, let top = folderPath.split(separator: "/").first {
+                        mark(parent.appending(path: String(top), directoryHint: .isDirectory))
+                    }
+                    try fm.moveItem(at: file, to: target)
                 } catch {
-                    log.error("Move failed for \(item.path, privacy: .private): \(error.localizedDescription)")
+                    log.error("Move failed for \(file.path, privacy: .private): \(error.localizedDescription)")
                     continue
                 }
             }
-            result.moves.append(Move(source: item, destination: target))
+            moves.append(Move(source: file, destination: target))
         }
-        return result
+        return moves
+    }
+
+    /// Folder names worth showing the AI so it reuses them: top-level folders, or folders inside each category.
+    static func existingFolders(in dir: URL, style: WatchedFolder.AISort.Style) -> [String] {
+        func subfolders(_ url: URL) -> [String] {
+            let items = (try? FileManager.default.contentsOfDirectory(
+                at: url, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles
+            )) ?? []
+            return items.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }.map(\.lastPathComponent)
+        }
+        switch style {
+        case .ownFolders:
+            return subfolders(dir).filter { !Category.folderNames.contains($0) }
+        case .subfolders:
+            return Category.allCases.flatMap { category in
+                subfolders(dir.appending(path: category.rawValue)).map { "\(category.rawValue)/\($0)" }
+            }
+        }
+    }
+
+    /// True for category folders and folders Tuckaway has filed things into.
+    static func isSorted(_ dir: URL) -> Bool {
+        Category.folderNames.contains(dir.lastPathComponent) || getxattr(dir.path, sortedMark, nil, 0, 0, 0) >= 0
+    }
+
+    private static func mark(_ dir: URL) {
+        setxattr(dir.path, sortedMark, "1", 1, 0, 0)
     }
 
     /// `name`, or `name 2`, `name 3`… so nothing is ever overwritten.
     private static func freeName(for name: String, in folder: URL, claimed: inout Set<String>) -> URL {
         let base = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
-        var candidate = name
+        var target = folder.appending(path: name)
         var n = 2
-        while claimed.contains(candidate) || FileManager.default.fileExists(atPath: folder.appending(path: candidate).path) {
-            candidate = ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"
+        while claimed.contains(target.path) || FileManager.default.fileExists(atPath: target.path) {
+            target = folder.appending(path: ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
             n += 1
         }
-        claimed.insert(candidate)
-        return folder.appending(path: candidate)
+        claimed.insert(target.path)
+        return target
     }
 }

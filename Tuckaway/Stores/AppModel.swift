@@ -21,6 +21,17 @@ final class AppModel {
         didSet { UserDefaults.standard.set(dryRun, forKey: Keys.dryRun); sync() }
     }
 
+    var ai: AIConfig {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(ai), forKey: Keys.ai); sync() }
+    }
+
+    var openRouterKey: String {
+        didSet { Keychain.write(openRouterKey, for: Keys.openRouterKey); sync() }
+    }
+
+    /// The last AI failure per folder, cleared when the AI next answers.
+    private(set) var aiErrors: [UUID: String] = [:]
+
     /// Newest first, capped so memory stays flat no matter how long the app runs.
     private(set) var activity: [Activity] = []
     private static let activityLimit = 50
@@ -30,6 +41,8 @@ final class AppModel {
     private enum Keys {
         static let folders = "folders"
         static let dryRun = "dryRun"
+        static let ai = "ai"
+        static let openRouterKey = "openrouter-api-key"
     }
 
     init() {
@@ -37,6 +50,8 @@ final class AppModel {
         folders = defaults.data(forKey: Keys.folders)
             .flatMap { try? JSONDecoder().decode([WatchedFolder].self, from: $0) } ?? []
         dryRun = defaults.bool(forKey: Keys.dryRun)
+        ai = defaults.data(forKey: Keys.ai).flatMap { try? JSONDecoder().decode(AIConfig.self, from: $0) } ?? AIConfig()
+        openRouterKey = Keychain.read(Keys.openRouterKey)
         sync()
 
         Task { [weak self, reports = engine.reports] in
@@ -74,6 +89,11 @@ final class AppModel {
     }
 
     private func record(_ report: Engine.Report) {
+        switch report.ai {
+        case .ok: aiErrors[report.folderID] = nil
+        case .failed(let message): aiErrors[report.folderID] = message
+        case nil: break
+        }
         let latest = report.moves.suffix(Self.activityLimit).reversed().map { move in
             Activity(
                 fileName: move.source.lastPathComponent,
@@ -90,6 +110,6 @@ final class AppModel {
     }
 
     private func sync() {
-        engine.update(folders: folders, dryRun: dryRun)
+        engine.update(folders: folders, dryRun: dryRun, ai: ai, apiKey: openRouterKey)
     }
 }
