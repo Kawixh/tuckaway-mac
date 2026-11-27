@@ -20,7 +20,7 @@ enum AISorter {
             try Task.checkCancellation()
             let batch = Array(files[start..<min(start + size, files.count)])
             let prompt = prompt(for: batch, existing: existing, readsContents: sort.readsContents)
-            let picks = try await ask(prompt, style: sort.style, config: config, apiKey: apiKey)
+            let picks = try await ask(prompt, names: batch.map(\.url.lastPathComponent), style: sort.style, config: config, apiKey: apiKey)
             for (index, file) in batch.enumerated() {
                 placements.append((file.url, folder(for: file.category, pick: picks[index], style: sort.style)))
             }
@@ -98,10 +98,13 @@ enum AISorter {
         return Category.allCases.contains { word == $0.rawValue.lowercased() || word + "s" == $0.rawValue.lowercased() }
     }
 
-    /// One path component: no slashes or colons, no leading dots or dashes, nothing empty or absurdly long.
+    /// One plain folder name: letters, digits, spaces and & ' ( ) only; slashes and colons become dashes.
+    /// Anything else (braces, quotes, JSON fragments from a confused model) is dropped.
     static func clean(_ name: String) -> String? {
-        let flat = name.replacing("/", with: "-").replacing(":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".-")))
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " &'()-"))
+        let flat = String(name.replacing("/", with: "-").replacing(":", with: "-").unicodeScalars.filter(allowed.contains))
+            .split(separator: " ").joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " -"))
         return flat.isEmpty || flat.count > 60 ? nil : flat
     }
 
@@ -120,15 +123,23 @@ enum AISorter {
         "additionalProperties": false,
     ] }
 
-    private static func ask(_ prompt: String, style: WatchedFolder.AISort.Style, config: AIConfig, apiKey: String) async throws -> [Int: String] {
+    /// Apple's model gets this long per batch; it has been seen to stall, and a stalled call would block sorting.
+    private static let appleTimeout: Duration = .seconds(45)
+
+    private static func ask(
+        _ prompt: String, names: [String], style: WatchedFolder.AISort.Style, config: AIConfig, apiKey: String
+    ) async throws -> [Int: String] {
         let picks: [Int: String]
         switch config.provider {
         case .apple:
             guard #available(macOS 26, *) else { throw OpenRouter.Failure(message: "Apple Intelligence needs macOS 26 or later.") }
             if let status = appleStatus { throw OpenRouter.Failure(message: status) }
-            let session = LanguageModelSession(instructions: instructions(for: style))
-            let plan = try await session.respond(to: prompt, generating: ApplePlan.self).content
-            picks = Dictionary(plan.files.map { ($0.index, $0.folder) }, uniquingKeysWith: { first, _ in first })
+            let instructions = instructions(for: style)
+            let answers = try await withTimeout(appleTimeout) {
+                let session = LanguageModelSession(instructions: instructions)
+                return try await session.respond(to: prompt, generating: ApplePlan.self).content.files.map { ($0.file, $0.folder) }
+            }
+            picks = match(answers, to: names)
         case .openRouter:
             guard !apiKey.isEmpty else { throw OpenRouter.Failure(message: "Add your OpenRouter API key in Settings → General.") }
             let reply = try await OpenRouter.complete(system: instructions(for: style), user: prompt, schema: schema, config: config, apiKey: apiKey)
@@ -137,6 +148,33 @@ enum AISorter {
         // An empty plan means the reply was unusable; failing lets the engine retry instead of filing everything by type.
         guard !picks.isEmpty else { throw OpenRouter.Failure(message: "The model's reply couldn't be read.") }
         return picks
+    }
+
+    /// Pairs answers with files by the name the model repeated, so a skipped or merged answer can't shift the rest.
+    /// The model often drops the extension, so both forms match.
+    static func match(_ answers: [(file: String, folder: String)], to names: [String]) -> [Int: String] {
+        func key(_ name: String) -> String { name.trimmingCharacters(in: .whitespaces).lowercased() }
+        var byName: [String: String] = [:]
+        for answer in answers { byName[key(answer.file)] = byName[key(answer.file)] ?? answer.folder }
+        var picks: [Int: String] = [:]
+        for (index, name) in names.enumerated() {
+            picks[index] = byName[key(name)] ?? byName[key((name as NSString).deletingPathExtension)]
+        }
+        return picks
+    }
+
+    private static func withTimeout<T: Sendable>(
+        _ limit: Duration, _ operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(for: limit)
+                throw OpenRouter.Failure(message: "Apple Intelligence took too long to answer.")
+            }
+            defer { group.cancelAll() }
+            return try await group.next()!
+        }
     }
 
     /// The first few hundred characters of a PDF's first page or a text file.
@@ -159,15 +197,16 @@ enum AISorter {
 @available(macOS 26, *)
 @Generable
 private struct ApplePlan {
-    @Guide(description: "One entry for every file")
+    @Guide(description: "One entry for every file, in the same order")
     var files: [ApplePlacement]
 }
 
+/// The model repeats the file name so answers are matched by name, not position.
 @available(macOS 26, *)
 @Generable
 private struct ApplePlacement {
-    @Guide(description: "The file's number from the list")
-    var index: Int
+    @Guide(description: "The file name, copied exactly")
+    var file: String
     @Guide(description: "Folder name, 1 to 3 words")
     var folder: String
 }

@@ -46,12 +46,15 @@ print("Scanner checks passed")
 // AI placements: folder names are made safe, and bad ones fall back to the category.
 assert(AISorter.clean(" Taxes/2025: ") == "Taxes-2025", "slashes and colons become dashes")
 assert(AISorter.clean("..") == nil && AISorter.clean("") == nil, "empty and dot names are refused")
+assert(AISorter.clean("Taxes}, {") == "Taxes", "JSON debris is stripped")
 assert(AISorter.folder(for: .documents, pick: "Invoices", style: .subfolders) == "Documents/Invoices", "subfolders sit inside the category")
 assert(AISorter.folder(for: .documents, pick: "Taxes", style: .ownFolders) == "Taxes", "own folders are top level")
 assert(AISorter.folder(for: .images, pick: "../..", style: .ownFolders) == "Images", "unusable names fall back to the category")
 assert(AISorter.folder(for: .installers, pick: "Installer", style: .subfolders) == "Installers", "type names are not subfolders")
 assert(AISorter.parse("Sure! {\"files\":[{\"index\":0,\"folder\":\"Receipts\"}]} done") == [0: "Receipts"], "JSON is found inside chatter")
 assert(AISorter.parse("no json").isEmpty, "unreadable replies give nothing")
+let matched = AISorter.match([("W2_2025", "Taxes"), ("zoom.PKG", "Apps")], to: ["Zoom.pkg", "notes.txt", "W2_2025.pdf"])
+assert(matched == [0: "Apps", 2: "Taxes"], "answers match by name, with or without extension, and missing ones stay empty")
 
 // AI moves: a marked folder is never sorted again, even in deep mode.
 touch("ai/scan_001.pdf")
