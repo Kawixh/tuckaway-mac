@@ -29,3 +29,15 @@ struct WatchedFolder: Codable, Hashable, Identifiable, Sendable {
 
     var name: String { URL(filePath: path).lastPathComponent }
 }
+
+extension WatchedFolder {
+    /// Folders saved before a setting existed get its default instead of failing to load.
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        path = try values.decode(String.self, forKey: .path)
+        bookmark = try values.decode(Data.self, forKey: .bookmark)
+        depth = try values.decode(Depth.self, forKey: .depth)
+        aiSort = try values.decodeIfPresent(AISort.self, forKey: .aiSort)
+    }
+}

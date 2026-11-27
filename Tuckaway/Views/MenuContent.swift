@@ -11,10 +11,8 @@ struct MenuContent: View {
             .keyboardShortcut("o")
             .disabled(model.folders.isEmpty)
 
-        Toggle("Dry Run", isOn: $model.dryRun)
-
         if !model.activity.isEmpty {
-            Menu(model.dryRun ? "Would Move" : "Recently Moved") {
+            Menu("Recently Moved") {
                 ForEach(model.activity.prefix(10)) { item in
                     Button("\(short(item.fileName)) → \(item.category)") { model.reveal(item) }
                 }

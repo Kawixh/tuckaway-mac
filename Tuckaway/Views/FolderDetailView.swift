@@ -2,11 +2,13 @@ import SwiftUI
 
 struct FolderDetailView: View {
     @Binding var folder: WatchedFolder
+    let model: AppModel
     /// Changes whenever files move, so the numbers stay current.
     let refreshKey: UUID?
-    let ai: AIConfig
-    let aiError: String?
     let onRemove: () -> Void
+
+    /// Settings waiting in the preview sheet; they only replace `folder` once applied.
+    @State private var draft: WatchedFolder?
 
     @State private var stats: FolderStats?
     /// False while `stats` holds a running tally from the first count.
@@ -24,18 +26,9 @@ struct FolderDetailView: View {
                         .lineLimit(1)
                         .textSelection(.enabled)
                 }
-                Picker("Depth", selection: $folder.depth) {
-                    Text("This folder only").tag(WatchedFolder.Depth.thisFolderOnly)
-                    Text("Deep").tag(WatchedFolder.Depth.deep)
-                }
-            } footer: {
-                Text(folder.depth == .deep
-                     ? "Sorts files in every subfolder too."
-                     : "Sorts files at the top level and leaves subfolders as they are.")
-                    .foregroundStyle(.secondary)
             }
 
-            aiSection
+            sortingSection
 
             Section {
                 if scanFailed {
@@ -89,55 +82,75 @@ struct FolderDetailView: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(item: $draft) { proposed in
+            PreviewSheet(model: model, draft: proposed, isNew: false) { folder = $0 }
+        }
         // Categories slide into their new order as the tally grows, instead of jumping.
         .animation(reduceMotion ? nil : .snappy, value: categories.map(\.key))
         .navigationTitle(folder.name)
         .task(id: refreshKey) { await scan() }
     }
 
-    private var aiSection: some View {
+    private var sortingSection: some View {
         Section {
-            Toggle("Sort with AI", isOn: Binding(
-                get: { folder.aiSort != nil },
-                set: { folder.aiSort = $0 ? WatchedFolder.AISort() : nil }
-            ))
-            if let sort = folder.aiSort {
-                Picker("AI creates", selection: Binding(
-                    get: { sort.style },
-                    set: { folder.aiSort?.style = $0 }
-                )) {
-                    Text("Subfolders inside categories").tag(WatchedFolder.AISort.Style.subfolders)
-                    Text("Its own folders").tag(WatchedFolder.AISort.Style.ownFolders)
+            Picker("Sort", selection: proposing(\.depth)) {
+                Text("Top level only").tag(WatchedFolder.Depth.thisFolderOnly)
+                Text("Include subfolders").tag(WatchedFolder.Depth.deep)
+            }
+            if model.ai.isOn {
+                Picker("Folders", selection: proposing(\.aiSort)) {
+                    Text("By file type").tag(WatchedFolder.AISort?.none)
+                    Text("AI, inside each type").tag(Optional(aiSort(.subfolders)))
+                    Text("AI, by topic").tag(Optional(aiSort(.ownFolders)))
                 }
-                Toggle("Read text inside files", isOn: Binding(
-                    get: { sort.readsContents },
-                    set: { folder.aiSort?.readsContents = $0 }
-                ))
-                if let aiError {
-                    Label(aiError, systemImage: "exclamationmark.triangle.fill")
+                if folder.aiSort != nil {
+                    Toggle("Read text inside files", isOn: Binding(
+                        get: { folder.aiSort?.readsContents ?? false },
+                        set: { on in propose { $0.aiSort?.readsContents = on } }
+                    ))
+                }
+                if let error = model.aiErrors[folder.id] {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                 }
             }
+            LabeledContent {
+                Button("Preview…") { draft = folder }
+            } label: {
+                Text("What would move now")
+            }
         } header: {
-            Text("AI Sorting")
+            Text("Sorting")
         } footer: {
-            Text(aiFooter).foregroundStyle(.secondary)
+            Text(sortingFooter).foregroundStyle(.secondary)
         }
     }
 
-    private var aiFooter: String {
-        guard let sort = folder.aiSort else {
-            return "AI names folders by what files are about, like Documents/Invoices or Taxes 2025."
-        }
-        let example = sort.style == .subfolders
-            ? "Files go into folders like Documents/Invoices and Images/Screenshots."
-            : "AI picks folders like Taxes 2025 and Travel instead of Images and Documents."
+    /// A binding that doesn't change the folder: it opens the preview with the change, applied only on confirm.
+    private func proposing<Value>(_ keyPath: WritableKeyPath<WatchedFolder, Value>) -> Binding<Value> {
+        Binding(get: { folder[keyPath: keyPath] }, set: { value in propose { $0[keyPath: keyPath] = value } })
+    }
+
+    private func propose(_ change: (inout WatchedFolder) -> Void) {
+        var proposed = folder
+        change(&proposed)
+        if proposed != folder { draft = proposed }
+    }
+
+    /// The AI setting for a style, keeping the folder's current "read text" choice so the menu tags match.
+    private func aiSort(_ style: WatchedFolder.AISort.Style) -> WatchedFolder.AISort {
+        .init(style: style, readsContents: folder.aiSort?.readsContents ?? false)
+    }
+
+    private var sortingFooter: String {
+        let depth = folder.depth == .deep ? "Files in subfolders are sorted too." : "Subfolders are left as they are."
+        guard model.ai.isOn, let sort = folder.aiSort else { return "\(depth) Changes show a preview before they apply." }
         let source = sort.readsContents ? "names and the start of PDFs and text files" : "names"
-        let route = switch ai.provider {
+        let route = switch model.ai.provider {
         case .apple: "Apple Intelligence reads file \(source) on this Mac."
-        case .openRouter: "File \(source) are sent to OpenRouter (\(ai.model?.name ?? "no model chosen yet"))."
+        case .openRouter: "File \(source) are sent to OpenRouter (\(model.ai.model?.name ?? "no model chosen yet"))."
         }
-        return "\(example) \(route) Pick the AI in General."
+        return "\(depth) \(route) Changes show a preview before they apply."
     }
 
     /// Biggest first.

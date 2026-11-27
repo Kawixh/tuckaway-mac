@@ -6,7 +6,7 @@ struct TuckawayApp: App {
     @State private var model = AppModel()
 
     var body: some Scene {
-        MenuBarExtra("Tuckaway", systemImage: model.dryRun ? "tray" : "tray.full") {
+        MenuBarExtra("Tuckaway", systemImage: "tray.full") {
             MenuContent(model: model)
         }
 

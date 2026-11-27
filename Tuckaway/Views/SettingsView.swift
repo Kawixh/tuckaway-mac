@@ -9,6 +9,8 @@ struct SettingsView: View {
     @Bindable var model: AppModel
     @State private var selection: Pane? = .general
     @State private var isPickingFolder = false
+    /// A picked folder waiting in the preview sheet; it's only added once confirmed.
+    @State private var pendingFolder: WatchedFolder?
 
     var body: some View {
         NavigationSplitView {
@@ -38,8 +40,7 @@ struct SettingsView: View {
         } detail: {
             if let folder = selectedFolder, let index = model.folders.firstIndex(of: folder) {
                 FolderDetailView(
-                    folder: $model.folders[index], refreshKey: model.activity.first?.id,
-                    ai: model.ai, aiError: model.aiErrors[folder.id]
+                    folder: $model.folders[index], model: model, refreshKey: model.activity.first?.id
                 ) { remove(folder) }
                     .id(folder.id)
             } else {
@@ -47,11 +48,18 @@ struct SettingsView: View {
             }
         }
         .frame(minWidth: 680, minHeight: 460)
-        .fileImporter(isPresented: $isPickingFolder, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            model.add(urls)
-            if let last = urls.last, let added = model.folders.first(where: { $0.path == last.path }) {
-                selection = .folder(added.id)
+        .fileImporter(isPresented: $isPickingFolder, allowedContentTypes: [.folder]) { result in
+            guard case .success(let url) = result else { return }
+            if let existing = model.folders.first(where: { $0.path == url.path }) {
+                selection = .folder(existing.id)
+            } else {
+                pendingFolder = model.newFolder(at: url)
+            }
+        }
+        .sheet(item: $pendingFolder) { folder in
+            PreviewSheet(model: model, draft: folder, isNew: true) { confirmed in
+                model.folders.append(confirmed)
+                selection = .folder(confirmed.id)
             }
         }
     }
@@ -83,16 +91,10 @@ private struct GeneralSettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                Toggle("Dry run", isOn: $model.dryRun)
-            } footer: {
-                Text("Lists what would move in the menu bar without moving anything.")
-                    .foregroundStyle(.secondary)
-            }
             AISettingsSection(model: model)
             if model.folders.isEmpty {
                 Section {
-                    Text("Add a folder with the + button and Tuckaway sorts its files into Images, Documents, Archives and more.")
+                    Text("Add a folder with the + button. Tuckaway shows what it would move before anything moves.")
                         .foregroundStyle(.secondary)
                 }
             }

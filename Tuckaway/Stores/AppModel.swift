@@ -8,17 +8,11 @@ final class AppModel {
         let id = UUID()
         let fileName: String
         let category: String
-        /// Where to reveal the file: its new spot, or its current spot after a dry run.
         let revealPath: String
-        let dryRun: Bool
     }
 
     var folders: [WatchedFolder] {
         didSet { save(); sync() }
-    }
-
-    var dryRun: Bool {
-        didSet { UserDefaults.standard.set(dryRun, forKey: Keys.dryRun); sync() }
     }
 
     var ai: AIConfig {
@@ -40,7 +34,8 @@ final class AppModel {
 
     private enum Keys {
         static let folders = "folders"
-        static let dryRun = "dryRun"
+        /// The old dry run setting, replaced by previews. Removed on launch.
+        static let legacyDryRun = "dryRun"
         static let ai = "ai"
         static let openRouterKey = "openrouter-api-key"
     }
@@ -49,9 +44,9 @@ final class AppModel {
         let defaults = UserDefaults.standard
         folders = defaults.data(forKey: Keys.folders)
             .flatMap { try? JSONDecoder().decode([WatchedFolder].self, from: $0) } ?? []
-        dryRun = defaults.bool(forKey: Keys.dryRun)
         ai = defaults.data(forKey: Keys.ai).flatMap { try? JSONDecoder().decode(AIConfig.self, from: $0) } ?? AIConfig()
         openRouterKey = Keychain.read(Keys.openRouterKey)
+        defaults.removeObject(forKey: Keys.legacyDryRun)
         sync()
 
         Task { [weak self, reports = engine.reports] in
@@ -71,13 +66,13 @@ final class AppModel {
         engine.organizeAll()
     }
 
-    func add(_ urls: [URL]) {
-        for url in urls where !folders.contains(where: { $0.path == url.path }) {
-            let granted = url.startAccessingSecurityScopedResource()
-            defer { if granted { url.stopAccessingSecurityScopedResource() } }
-            guard let bookmark = try? url.bookmarkData(options: .withSecurityScope) else { continue }
-            folders.append(WatchedFolder(id: UUID(), path: url.path, bookmark: bookmark, depth: .thisFolderOnly))
-        }
+    /// A folder ready to preview and add, or nil if it's already watched or can't be bookmarked.
+    func newFolder(at url: URL) -> WatchedFolder? {
+        guard !folders.contains(where: { $0.path == url.path }) else { return nil }
+        let granted = url.startAccessingSecurityScopedResource()
+        defer { if granted { url.stopAccessingSecurityScopedResource() } }
+        guard let bookmark = try? url.bookmarkData(options: .withSecurityScope) else { return nil }
+        return WatchedFolder(id: UUID(), path: url.path, bookmark: bookmark, depth: .thisFolderOnly)
     }
 
     func remove(_ folder: WatchedFolder) {
@@ -98,8 +93,7 @@ final class AppModel {
             Activity(
                 fileName: move.source.lastPathComponent,
                 category: move.destination.deletingLastPathComponent().lastPathComponent,
-                revealPath: (report.dryRun ? move.source : move.destination).path,
-                dryRun: report.dryRun
+                revealPath: move.destination.path
             )
         }
         activity = Array((latest + activity).prefix(Self.activityLimit))
@@ -110,6 +104,6 @@ final class AppModel {
     }
 
     private func sync() {
-        engine.update(folders: folders, dryRun: dryRun, ai: ai, apiKey: openRouterKey)
+        engine.update(folders: folders, ai: ai, apiKey: openRouterKey)
     }
 }

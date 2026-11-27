@@ -9,7 +9,6 @@ import os
 final class Engine: @unchecked Sendable {
     struct Report: Sendable {
         let moves: [Move]
-        let dryRun: Bool
         let folderID: UUID
         /// Set only for AI runs: nil when the AI answered, otherwise what went wrong.
         let ai: AIOutcome?
@@ -30,15 +29,12 @@ final class Engine: @unchecked Sendable {
     // Utility QoS keeps file work off the performance cores and lets the OS throttle its I/O.
     private let queue = DispatchQueue(label: "com.kawish.Tuckaway.engine", qos: .utility)
     private var watches: [UUID: Watch] = [:]
-    private var dryRun = false
     private var ai = AIConfig()
     private var apiKey = ""
     /// Files out with the AI right now, so overlapping events don't send them twice.
     private var inFlight = Set<URL>()
     /// Folders not to send to the AI again until the date passes.
     private var cooldown: [URL: Date] = [:]
-    /// AI answers from dry runs, so previewing doesn't ask again on every change.
-    private var planned: [URL: String] = [:]
     private let log = Logger(subsystem: "com.kawish.Tuckaway", category: "engine")
 
     init() {
@@ -46,15 +42,14 @@ final class Engine: @unchecked Sendable {
     }
 
     /// Starts watching new folders, stops removed ones and restarts any whose settings changed.
-    func update(folders: [WatchedFolder], dryRun: Bool, ai: AIConfig, apiKey: String) {
+    func update(folders: [WatchedFolder], ai: AIConfig, apiKey: String) {
         queue.async {
             if ai != self.ai || apiKey != self.apiKey {
                 self.ai = ai
                 self.apiKey = apiKey
                 self.cooldown = [:]
-                self.planned = [:]
             }
-            self.apply(folders, dryRun: dryRun)
+            self.apply(folders)
         }
     }
 
@@ -66,11 +61,7 @@ final class Engine: @unchecked Sendable {
 
     // MARK: - Queue-confined
 
-    private func apply(_ folders: [WatchedFolder], dryRun: Bool) {
-        let leftDryRun = self.dryRun && !dryRun
-        self.dryRun = dryRun
-        if leftDryRun { planned = [:] }
-
+    private func apply(_ folders: [WatchedFolder]) {
         let wanted = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
         for (id, watch) in watches where wanted[id] != watch.folder {
             watch.stop()
@@ -80,9 +71,6 @@ final class Engine: @unchecked Sendable {
             guard let watch = start(folder) else { continue }
             watches[folder.id] = watch
             run(watch.root, deep: watch.deep, watch: watch) // catch up on files that arrived while not watching
-        }
-        if leftDryRun {
-            for watch in watches.values { run(watch.root, deep: watch.deep, watch: watch) }
         }
     }
 
@@ -170,8 +158,8 @@ final class Engine: @unchecked Sendable {
     }
 
     private func run(_ dir: URL, deep: Bool, watch: Watch) {
-        if let sort = watch.folder.aiSort { return runAI(dir, deep: deep, watch: watch, sort: sort) }
-        let result = Organizer.organize(dir, deep: deep, dryRun: dryRun)
+        if ai.isOn, let sort = watch.folder.aiSort { return runAI(dir, deep: deep, watch: watch, sort: sort) }
+        let result = Organizer.organize(dir, deep: deep, dryRun: false)
         if !result.moves.isEmpty { yield(result.moves, watch: watch, ai: nil) }
         if result.deferred { retry(dir, deep: deep, watch: watch, after: Organizer.settleTime + 1) }
     }
@@ -182,18 +170,12 @@ final class Engine: @unchecked Sendable {
         if found.deferred { retry(dir, deep: deep, watch: watch, after: Organizer.settleTime + 1) }
 
         let now = Date.now
-        var remembered: [(file: URL, folder: String)] = []
         var groups: [URL: [Organizer.Candidate]] = [:]
         for file in found.files where !inFlight.contains(file.url) {
-            if dryRun, let folder = planned[file.url] {
-                remembered.append((file.url, folder))
-                continue
-            }
             let parent = file.url.deletingLastPathComponent()
             if let until = cooldown[parent], until > now { continue }
             groups[parent, default: []].append(file)
         }
-        if !remembered.isEmpty { yield(Organizer.move(remembered, dryRun: true, markFolders: false), watch: watch, ai: .ok) }
 
         for (parent, files) in groups {
             let existing = Organizer.existingFolders(in: parent, style: sort.style)
@@ -216,11 +198,10 @@ final class Engine: @unchecked Sendable {
         _ result: Result<[(file: URL, folder: String)], any Error>, urls: Set<URL>, parent: URL, watch: Watch, sort: WatchedFolder.AISort
     ) {
         inFlight.subtract(urls)
-        guard watch.stream != nil, watch.folder.aiSort == sort else { return } // stopped or settings changed while waiting
+        guard watch.stream != nil, ai.isOn, watch.folder.aiSort == sort else { return } // stopped or settings changed while waiting
         switch result {
         case .success(let placements):
-            if dryRun { for placement in placements { planned[placement.file] = placement.folder } }
-            yield(Organizer.move(placements, dryRun: dryRun, markFolders: sort.style == .ownFolders), watch: watch, ai: .ok)
+            yield(Organizer.move(placements, dryRun: false, markFolders: sort.style == .ownFolders), watch: watch, ai: .ok)
         case .failure(let error):
             log.error("AI sort failed: \(error.localizedDescription, privacy: .public)")
             cooldown[parent] = .now + Self.aiCooldown
@@ -230,7 +211,7 @@ final class Engine: @unchecked Sendable {
     }
 
     private func yield(_ moves: [Move], watch: Watch, ai: AIOutcome?) {
-        continuation.yield(Report(moves: moves, dryRun: dryRun, folderID: watch.folder.id, ai: ai))
+        continuation.yield(Report(moves: moves, folderID: watch.folder.id, ai: ai))
     }
 
     /// Runs again later, but only if this folder is still being watched.
