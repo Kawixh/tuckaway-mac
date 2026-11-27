@@ -60,9 +60,19 @@ assert(matched == [0: "Apps", 2: "Taxes"], "answers match by name, with or witho
 touch("ai/scan_001.pdf")
 let ai = root.appending(path: "ai")
 let file = ai.appending(path: "scan_001.pdf")
-let aiMoves = Organizer.move([(file, "Taxes 2025")], dryRun: false, markFolders: true)
+let aiMoves = Organizer.move([(file, ai.appending(path: "Taxes 2025"))], dryRun: false, markFolders: true)
 assert(aiMoves.count == 1 && exists("ai/Taxes 2025/scan_001.pdf"), "AI folder gets the file")
 assert(Organizer.isSorted(ai.appending(path: "Taxes 2025")), "AI folder is marked")
 assert(Organizer.candidates(in: ai, deep: true, now: later).files.isEmpty, "deep mode skips marked folders")
 assert(Organizer.existingFolders(in: ai, style: .ownFolders) == ["Taxes 2025"], "existing folders are offered to the AI")
+
+// AI can re-sort files already in a type folder; files placed where they already are don't move.
+touch("typed/Documents/w2.pdf")
+let typed = root.appending(path: "typed")
+let inType = Organizer.candidates(in: typed, deep: false, includeTypeFolders: true, now: later).files
+assert(inType.count == 1 && inType[0].base.lastPathComponent == "typed", "files in type folders are offered with the folder above as base")
+assert(Organizer.candidates(in: typed, deep: false, now: later).files.isEmpty, "sorting by type leaves type folders alone")
+let w2 = typed.appending(path: "Documents/w2.pdf")
+assert(Organizer.move([(w2, typed.appending(path: "Documents"))], dryRun: true, markFolders: false).isEmpty, "a file already in place isn't renamed")
+assert(Organizer.move([(w2, typed.appending(path: "Documents/Taxes"))], dryRun: true, markFolders: false).count == 1, "re-sorting into a subfolder moves it")
 print("AI sorting checks passed")

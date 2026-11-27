@@ -18,6 +18,15 @@ enum Organizer {
     struct Candidate: Sendable {
         let url: URL
         let category: Category
+        /// The folder sort folders are made in: the file's own folder, or for a file already
+        /// in a type folder (Documents/x.pdf), the folder above it, so AI can re-sort it from there.
+        let base: URL
+
+        init(url: URL, category: Category, base: URL? = nil) {
+            self.url = url
+            self.category = category
+            self.base = base ?? url.deletingLastPathComponent()
+        }
     }
 
     /// Files touched more recently than this are skipped, so half-copied files stay put.
@@ -31,12 +40,17 @@ enum Organizer {
     /// Moves each loose file in `dir` into its category folder. A dry run only reports the moves.
     static func organize(_ dir: URL, deep: Bool, dryRun: Bool, now: Date = .now) -> Result {
         let found = candidates(in: dir, deep: deep, now: now)
-        let moves = move(found.files.map { ($0.url, $0.category.rawValue) }, dryRun: dryRun, markFolders: false)
+        let placements = found.files.map { ($0.url, $0.base.appending(path: $0.category.rawValue, directoryHint: .isDirectory)) }
+        let moves = move(placements, dryRun: dryRun, markFolders: false)
         return Result(moves: moves, deferred: found.deferred)
     }
 
     /// Loose files in `dir` (and its unsorted subfolders when `deep`) that are ready to move.
-    static func candidates(in dir: URL, deep: Bool, now: Date = .now) -> (files: [Candidate], deferred: Bool) {
+    /// `includeTypeFolders` also takes loose files straight inside type folders (Documents, Images…),
+    /// which AI sorting files further but sorting by type leaves alone.
+    static func candidates(
+        in dir: URL, deep: Bool, includeTypeFolders: Bool = false, now: Date = .now
+    ) -> (files: [Candidate], deferred: Bool) {
         guard let items = try? FileManager.default.contentsOfDirectory(
             at: dir, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles
         ) else { return ([], false) }
@@ -46,8 +60,12 @@ enum Organizer {
         for item in items {
             let values = try? item.resourceValues(forKeys: keys)
             if values?.isDirectory == true, values?.isPackage != true {
-                if deep, !isSorted(item) {
-                    let sub = candidates(in: item, deep: true, now: now)
+                if includeTypeFolders, Category.folderNames.contains(item.lastPathComponent) {
+                    let inside = candidates(in: item, deep: false, now: now)
+                    files += inside.files.map { Candidate(url: $0.url, category: $0.category, base: dir) }
+                    deferred = deferred || inside.deferred
+                } else if deep, !isSorted(item) {
+                    let sub = candidates(in: item, deep: true, includeTypeFolders: includeTypeFolders, now: now)
                     files += sub.files
                     deferred = deferred || sub.deferred
                 }
@@ -62,23 +80,20 @@ enum Organizer {
         return (files, deferred)
     }
 
-    /// Moves each file into `folder`, a path relative to the file's own folder.
-    /// `markFolders` marks the top folder created so later passes leave it alone.
-    static func move(_ placements: [(file: URL, folder: String)], dryRun: Bool, markFolders: Bool) -> [Move] {
+    /// Moves each file into its folder. Files already in that folder are skipped, not renamed.
+    /// `markFolders` marks each destination so later passes leave it alone.
+    static func move(_ placements: [(file: URL, folder: URL)], dryRun: Bool, markFolders: Bool) -> [Move] {
         let fm = FileManager.default
         var moves: [Move] = []
         var claimed = Set<String>() // destinations picked this pass, so dry runs report unique names too
 
-        for (file, folderPath) in placements {
-            let parent = file.deletingLastPathComponent()
-            let folder = parent.appending(path: folderPath, directoryHint: .isDirectory)
+        for (file, folder) in placements {
+            if folder.standardizedFileURL.path == file.deletingLastPathComponent().standardizedFileURL.path { continue }
             let target = freeName(for: file.lastPathComponent, in: folder, claimed: &claimed)
             if !dryRun {
                 do {
                     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-                    if markFolders, let top = folderPath.split(separator: "/").first {
-                        mark(parent.appending(path: String(top), directoryHint: .isDirectory))
-                    }
+                    if markFolders { mark(folder) }
                     try fm.moveItem(at: file, to: target)
                 } catch {
                     log.error("Move failed for \(file.path, privacy: .private): \(error.localizedDescription)")

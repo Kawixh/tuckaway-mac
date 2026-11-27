@@ -33,6 +33,8 @@ final class Engine: @unchecked Sendable {
     private var apiKey = ""
     /// Files out with the AI right now, so overlapping events don't send them twice.
     private var inFlight = Set<URL>()
+    /// Files the AI chose to leave where they are, so they aren't asked about again.
+    private var settled = Set<URL>()
     /// Folders not to send to the AI again until the date passes.
     private var cooldown: [URL: Date] = [:]
     private let log = Logger(subsystem: "com.kawish.Tuckaway", category: "engine")
@@ -48,6 +50,7 @@ final class Engine: @unchecked Sendable {
                 self.ai = ai
                 self.apiKey = apiKey
                 self.cooldown = [:]
+                self.settled = []
             }
             self.apply(folders)
         }
@@ -66,6 +69,7 @@ final class Engine: @unchecked Sendable {
         for (id, watch) in watches where wanted[id] != watch.folder {
             watch.stop()
             watches[id] = nil
+            settled = settled.filter { !$0.path.hasPrefix(watch.root.path + "/") } // new settings may place them differently
         }
         for folder in folders where watches[folder.id] == nil {
             guard let watch = start(folder) else { continue }
@@ -166,47 +170,49 @@ final class Engine: @unchecked Sendable {
 
     /// Finds loose files, asks the AI where they go (one request per folder they sit in), then moves them.
     private func runAI(_ dir: URL, deep: Bool, watch: Watch, sort: WatchedFolder.AISort) {
-        let found = Organizer.candidates(in: dir, deep: deep)
+        let found = Organizer.candidates(in: dir, deep: deep, includeTypeFolders: true)
         if found.deferred { retry(dir, deep: deep, watch: watch, after: Organizer.settleTime + 1) }
 
         let now = Date.now
         var groups: [URL: [Organizer.Candidate]] = [:]
-        for file in found.files where !inFlight.contains(file.url) {
-            let parent = file.url.deletingLastPathComponent()
-            if let until = cooldown[parent], until > now { continue }
-            groups[parent, default: []].append(file)
+        for file in found.files where !inFlight.contains(file.url) && !settled.contains(file.url) {
+            if let until = cooldown[file.base], until > now { continue }
+            groups[file.base, default: []].append(file)
         }
 
-        for (parent, files) in groups {
-            let existing = Organizer.existingFolders(in: parent, style: sort.style)
+        for (base, files) in groups {
+            let existing = Organizer.existingFolders(in: base, style: sort.style)
             let urls = Set(files.map(\.url))
             inFlight.formUnion(urls)
             let (config, key) = (ai, apiKey)
             Task {
-                let result: Result<[(file: URL, folder: String)], any Error>
+                let result: Result<[(file: URL, folder: URL)], any Error>
                 do {
                     result = .success(try await AISorter.place(files, existing: existing, sort: sort, config: config, apiKey: key))
                 } catch {
                     result = .failure(error)
                 }
-                self.queue.async { self.finishAI(result, urls: urls, parent: parent, watch: watch, sort: sort) }
+                self.queue.async { self.finishAI(result, urls: urls, base: base, watch: watch, sort: sort) }
             }
         }
     }
 
     private func finishAI(
-        _ result: Result<[(file: URL, folder: String)], any Error>, urls: Set<URL>, parent: URL, watch: Watch, sort: WatchedFolder.AISort
+        _ result: Result<[(file: URL, folder: URL)], any Error>, urls: Set<URL>, base: URL, watch: Watch, sort: WatchedFolder.AISort
     ) {
         inFlight.subtract(urls)
         guard watch.stream != nil, ai.isOn, watch.folder.aiSort == sort else { return } // stopped or settings changed while waiting
         switch result {
         case .success(let placements):
+            for (file, folder) in placements where folder.standardizedFileURL.path == file.deletingLastPathComponent().standardizedFileURL.path {
+                settled.insert(file)
+            }
             yield(Organizer.move(placements, dryRun: false, markFolders: sort.style == .ownFolders), watch: watch, ai: .ok)
         case .failure(let error):
             log.error("AI sort failed: \(error.localizedDescription, privacy: .public)")
-            cooldown[parent] = .now + Self.aiCooldown
+            cooldown[base] = .now + Self.aiCooldown
             yield([], watch: watch, ai: .failed(error.localizedDescription))
-            retry(parent, deep: false, watch: watch, after: Self.aiCooldown + 1)
+            retry(base, deep: false, watch: watch, after: Self.aiCooldown + 1)
         }
     }
 

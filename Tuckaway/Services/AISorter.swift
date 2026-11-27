@@ -10,11 +10,11 @@ enum AISorter {
     private static let batchSizeWithText = 6
     private static let snippetLength = 300
 
-    /// Returns each file with the folder to move it into, relative to the file's own folder.
+    /// Returns each file with the folder to move it into.
     static func place(
         _ files: [Organizer.Candidate], existing: [String], sort: WatchedFolder.AISort, config: AIConfig, apiKey: String
-    ) async throws -> [(file: URL, folder: String)] {
-        var placements: [(file: URL, folder: String)] = []
+    ) async throws -> [(file: URL, folder: URL)] {
+        var placements: [(file: URL, folder: URL)] = []
         let size = sort.readsContents ? batchSizeWithText : batchSize
         for start in stride(from: 0, to: files.count, by: size) {
             try Task.checkCancellation()
@@ -22,7 +22,8 @@ enum AISorter {
             let prompt = prompt(for: batch, existing: existing, readsContents: sort.readsContents)
             let picks = try await ask(prompt, names: batch.map(\.url.lastPathComponent), style: sort.style, config: config, apiKey: apiKey)
             for (index, file) in batch.enumerated() {
-                placements.append((file.url, folder(for: file.category, pick: picks[index], style: sort.style)))
+                let path = folder(for: file.category, pick: picks[index], style: sort.style)
+                placements.append((file.url, file.base.appending(path: path, directoryHint: .isDirectory)))
             }
         }
         return placements
