@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     enum Pane: Hashable {
         case general
+        case skipRules
         case folder(UUID)
     }
 
@@ -17,6 +18,7 @@ struct SettingsView: View {
         NavigationSplitView {
             List(selection: $selection) {
                 Label("General", systemImage: "gearshape").tag(Pane.general)
+                Label("Skip Rules", systemImage: "hand.raised").tag(Pane.skipRules)
 
                 Section("Folders") {
                     ForEach(model.folders) { folder in
@@ -44,6 +46,8 @@ struct SettingsView: View {
                     folder: $model.folders[index], model: model, refreshKey: model.activity.first?.id
                 ) { remove(folder) }
                     .id(folder.id)
+            } else if selection == .skipRules {
+                SkipRulesView(model: model)
             } else {
                 GeneralSettingsView(model: model)
             }
