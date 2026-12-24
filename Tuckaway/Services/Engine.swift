@@ -20,7 +20,9 @@ final class Engine: @unchecked Sendable {
     }
 
     /// How long to leave a folder alone after the AI fails, so a broken key or model doesn't burn requests.
+    /// Doubles with each failure in a row, up to `aiMaxCooldown`, so an idle app stops waking the model every few minutes.
     private static let aiCooldown: TimeInterval = 300
+    private static let aiMaxCooldown: TimeInterval = 6 * 3600
 
     /// Batches of moves, for the UI. Keeps only the newest batches if the UI falls behind.
     let reports: AsyncStream<Report>
@@ -37,6 +39,8 @@ final class Engine: @unchecked Sendable {
     private var settled = Set<URL>()
     /// Folders not to send to the AI again until the date passes.
     private var cooldown: [URL: Date] = [:]
+    /// Failures in a row per folder, for the backoff.
+    private var failures: [URL: Int] = [:]
     private let log = Logger(subsystem: "com.kawish.Tuckaway", category: "engine")
 
     init() {
@@ -50,6 +54,7 @@ final class Engine: @unchecked Sendable {
                 self.ai = ai
                 self.apiKey = apiKey
                 self.cooldown = [:]
+                self.failures = [:]
                 self.settled = []
             }
             self.apply(folders)
@@ -204,15 +209,19 @@ final class Engine: @unchecked Sendable {
         guard watch.stream != nil, ai.isOn, watch.folder.aiSort == sort else { return } // stopped or settings changed while waiting
         switch result {
         case .success(let placements):
+            failures[base] = nil
             for (file, folder) in placements where folder.standardizedFileURL.path == file.deletingLastPathComponent().standardizedFileURL.path {
                 settled.insert(file)
             }
             yield(Organizer.move(placements, dryRun: false, markFolders: sort.style == .ownFolders), watch: watch, ai: .ok)
         case .failure(let error):
             log.error("AI sort failed: \(error.localizedDescription, privacy: .public)")
-            cooldown[base] = .now + Self.aiCooldown
+            let count = failures[base, default: 0]
+            failures[base] = count + 1
+            let wait = min(Self.aiCooldown * pow(2, Double(min(count, 10))), Self.aiMaxCooldown)
+            cooldown[base] = .now + wait
             yield([], watch: watch, ai: .failed(error.localizedDescription))
-            retry(base, deep: false, watch: watch, after: Self.aiCooldown + 1)
+            retry(base, deep: false, watch: watch, after: wait + 1)
         }
     }
 
