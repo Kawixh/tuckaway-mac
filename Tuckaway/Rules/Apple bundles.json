@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "Apple bundles",
+  "description": "Folders that act as one file, such as playground books and Xcode projects.",
+  "foldersNamed": [
+    "*.playgroundbook", "*.playground", "*.swiftpm", "*.xcodeproj", "*.xcworkspace",
+    "*.framework", "*.xcframework", "*.bundle", "*.photoslibrary"
+  ]
+}

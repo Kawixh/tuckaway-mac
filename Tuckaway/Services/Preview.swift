@@ -19,7 +19,7 @@ enum Preview {
     static let aiLimit = 60
 
     static func plan(
-        for folder: WatchedFolder, ai: AIConfig, apiKey: String, stage: @Sendable (Stage) async -> Void
+        for folder: WatchedFolder, ai: AIConfig, apiKey: String, rules: SkipRules, stage: @Sendable (Stage) async -> Void
     ) async throws -> Plan {
         let done = Trace.begin()
         defer { done("") }
@@ -31,13 +31,18 @@ enum Preview {
         defer { url.stopAccessingSecurityScopedResource() }
 
         await stage(.reading)
+        let root = url.realFolder
         guard (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil else {
             throw OpenRouter.Failure(message: WatchedFolder.unreadableMessage)
+        }
+        if rules.isPaused { throw OpenRouter.Failure(message: SkipRules.pausedMessage) }
+        if rules.skipsRoot(root) {
+            throw OpenRouter.Failure(message: "Tuckaway won't sort this folder because a skip rule covers it. You can turn rules off in Settings → Skip Rules.")
         }
         // Every file counts as settled here: a preview should show files that are still arriving too.
         let usedAI = ai.isOn && folder.aiSort != nil
         let files = await Task.detached(priority: .userInitiated) {
-            Organizer.candidates(in: url, deep: folder.depth == .deep, includeTypeFolders: usedAI, now: .distantFuture).files
+            Organizer.candidates(in: root, root: root, deep: folder.depth == .deep, includeTypeFolders: usedAI, rules: rules, now: .distantFuture).files
         }.value
 
         var placements = files.map { (file: $0.url, folder: $0.base.appending(path: $0.category.rawValue, directoryHint: .isDirectory)) }
@@ -47,12 +52,12 @@ enum Preview {
             let sample = files.prefix(aiLimit)
             for (base, group) in Dictionary(grouping: sample, by: \.base) {
                 try Task.checkCancellation()
-                let existing = Organizer.existingFolders(in: base, style: sort.style)
+                let existing = Organizer.existingFolders(in: base, style: sort.style, rules: rules)
                 placements += try await AISorter.place(Array(group), existing: existing, sort: sort, config: ai, apiKey: apiKey)
             }
         }
         try Task.checkCancellation()
-        let moves = Organizer.move(placements, dryRun: true, markFolders: false)
-        return Plan(root: url, moves: moves, fileCount: files.count, usedAI: usedAI)
+        let moves = Organizer.move(placements, root: root, dryRun: true, markFolders: false, rules: rules)
+        return Plan(root: root, moves: moves, fileCount: files.count, usedAI: usedAI)
     }
 }

@@ -24,6 +24,9 @@ final class Engine: @unchecked Sendable {
     private static let aiCooldown: TimeInterval = 300
     private static let aiMaxCooldown: TimeInterval = 6 * 3600
 
+    /// How long a folder may keep changing before its settled files are sorted anyway, so one busy log file can't block it forever.
+    private static let folderPatience: TimeInterval = 600
+
     /// Batches of moves, for the UI. Keeps only the newest batches if the UI falls behind.
     let reports: AsyncStream<Report>
     private let continuation: AsyncStream<Report>.Continuation
@@ -33,6 +36,8 @@ final class Engine: @unchecked Sendable {
     private var watches: [UUID: Watch] = [:]
     private var ai = AIConfig()
     private var apiKey = ""
+    /// Nothing is sorted until the first `update` brings the real rules.
+    private var rules = SkipRules.paused
     /// Files out with the AI right now, so overlapping events don't send them twice.
     private var inFlight = Set<URL>()
     /// Files the AI chose to leave where they are, so they aren't asked about again.
@@ -48,7 +53,7 @@ final class Engine: @unchecked Sendable {
     }
 
     /// Starts watching new folders, stops removed ones and restarts any whose settings changed.
-    func update(folders: [WatchedFolder], ai: AIConfig, apiKey: String) {
+    func update(folders: [WatchedFolder], ai: AIConfig, apiKey: String, rules: SkipRules) {
         Trace.call()
         queue.async {
             if ai != self.ai || apiKey != self.apiKey {
@@ -58,7 +63,15 @@ final class Engine: @unchecked Sendable {
                 self.failures = [:]
                 self.settled = []
             }
+            let paused = self.rules.isPaused && !rules.isPaused ? Array(self.watches.values) : []
+            if rules != self.rules {
+                // Applies from the next change or Organize Now, so turning a rule off doesn't set off a big sort by itself.
+                self.rules = rules
+                self.settled = []
+            }
             self.apply(folders)
+            // Catch up on files that arrived while an unreadable rule paused sorting.
+            for watch in paused where watch.stream != nil { self.run(watch.root, deep: watch.deep, watch: watch) }
         }
     }
 
@@ -97,11 +110,7 @@ final class Engine: @unchecked Sendable {
             return nil
         }
         // shortcut: a stale bookmark still resolves this launch but is not re-saved; re-save it if users report lost folders.
-        // FSEvents reports real paths (e.g. /private/var); resolvingSymlinksInPath() would strip /private.
-        let real = realpath(url.path, nil)
-        defer { free(real) }
-        let rootPath = real.map { String(cString: $0) } ?? url.path
-        let watch = Watch(root: URL(filePath: rootPath, directoryHint: .isDirectory), folder: folder, engine: self)
+        let watch = Watch(root: url.realFolder, folder: folder, engine: self)
 
         var context = FSEventStreamContext(
             version: 0, info: Unmanaged.passUnretained(watch).toOpaque(),
@@ -133,8 +142,8 @@ final class Engine: @unchecked Sendable {
     private func handle(paths: [String], flags: [FSEventStreamEventFlags], in watch: Watch) {
         Trace.call("\(paths.count) events")
         let rootPath = watch.root.path
-        var shallow = Set<String>()
-        var deep = Set<String>()
+        var touchesRoot = false
+        var children = Set<String>() // folders directly inside the root with changes anywhere below
 
         for (path, flag) in zip(paths, flags) {
             if flag & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged) != 0 {
@@ -146,20 +155,21 @@ final class Engine: @unchecked Sendable {
 
             if !watch.deep {
                 // Only loose files at the top level matter; subfolders are left as they are.
-                if !isDir, parent == rootPath { shallow.insert(rootPath) }
+                if !isDir, parent == rootPath { touchesRoot = true }
                 continue
             }
             guard parent == rootPath || parent.hasPrefix(rootPath + "/") else { continue }
             if isInsideSorted(parent, root: rootPath) { continue }
-            if isDir {
-                // A folder that appeared (or was renamed in) needs its whole tree organized.
-                if !Organizer.isSorted(URL(filePath: path)) { deep.insert(path) }
-            } else {
-                shallow.insert(parent)
+            if isDir, Organizer.isSorted(URL(filePath: path)) { continue }
+            if !isDir, parent == rootPath {
+                touchesRoot = true
+            } else if let child = path.dropFirst(rootPath.count).split(separator: "/").first {
+                // Walk down from the top, so a project or package on the way is seen before anything inside it.
+                children.insert("\(rootPath)/\(child)")
             }
         }
-        for path in deep { run(URL(filePath: path, directoryHint: .isDirectory), deep: true, watch: watch) }
-        for path in shallow.subtracting(deep) { run(URL(filePath: path, directoryHint: .isDirectory), deep: false, watch: watch) }
+        for path in children { run(URL(filePath: path, directoryHint: .isDirectory), deep: true, watch: watch) }
+        if touchesRoot { run(watch.root, deep: false, watch: watch) }
     }
 
     /// True when `path` or a folder between it and the root is a category or AI folder.
@@ -176,17 +186,22 @@ final class Engine: @unchecked Sendable {
         let done = Trace.begin("deep \(deep)")
         var moved = 0
         defer { done("moved \(moved)") }
+        guard !rules.protects(dir, under: watch.root) else { return }
         if ai.isOn, let sort = watch.folder.aiSort { return runAI(dir, deep: deep, watch: watch, sort: sort) }
-        let result = Organizer.organize(dir, deep: deep, dryRun: false)
+        let result = Organizer.organize(dir, root: watch.root, deep: deep, waitsForFolder: isPatient(dir, watch: watch), dryRun: false, rules: rules)
         moved = result.moves.count
         if !result.moves.isEmpty { yield(result.moves, watch: watch, ai: nil) }
-        if result.deferred { retry(dir, deep: deep, watch: watch, after: Organizer.settleTime + 1) }
+        noteSettling(dir, deferred: result.deferred, watch: watch)
+        if result.deferred { retryOnceSettled(dir, deep: deep, watch: watch) }
     }
 
     /// Finds loose files, asks the AI where they go (one request per folder they sit in), then moves them.
     private func runAI(_ dir: URL, deep: Bool, watch: Watch, sort: WatchedFolder.AISort) {
-        let found = Organizer.candidates(in: dir, deep: deep, includeTypeFolders: true)
-        if found.deferred { retry(dir, deep: deep, watch: watch, after: Organizer.settleTime + 1) }
+        let found = Organizer.candidates(
+            in: dir, root: watch.root, deep: deep, includeTypeFolders: true, waitsForFolder: isPatient(dir, watch: watch), rules: rules
+        )
+        noteSettling(dir, deferred: found.deferred, watch: watch)
+        if found.deferred { retryOnceSettled(dir, deep: deep, watch: watch) }
 
         let now = Date.now
         var groups: [URL: [Organizer.Candidate]] = [:]
@@ -197,7 +212,7 @@ final class Engine: @unchecked Sendable {
 
         Trace.call("\(found.files.count) found, \(groups.count) groups to ask about")
         for (base, files) in groups {
-            let existing = Organizer.existingFolders(in: base, style: sort.style)
+            let existing = Organizer.existingFolders(in: base, style: sort.style, rules: rules)
             let urls = Set(files.map(\.url))
             inFlight.formUnion(urls)
             let (config, key) = (ai, apiKey)
@@ -225,7 +240,9 @@ final class Engine: @unchecked Sendable {
             for (file, folder) in placements where folder.standardizedFileURL.path == file.deletingLastPathComponent().standardizedFileURL.path {
                 settled.insert(file)
             }
-            yield(Organizer.move(placements, dryRun: false, markFolders: sort.style == .ownFolders), watch: watch, ai: .ok)
+            // The AI picked a folder the rules protect; don't ask about these again.
+            for (file, folder) in placements where rules.protects(folder, under: watch.root) { settled.insert(file) }
+            yield(Organizer.move(placements, root: watch.root, dryRun: false, markFolders: true, rules: rules), watch: watch, ai: .ok)
         case .failure(let error):
             log.error("AI sort failed: \(error.localizedDescription, privacy: .public)")
             Trace.error("AI sort failed", error)
@@ -240,6 +257,23 @@ final class Engine: @unchecked Sendable {
 
     private func yield(_ moves: [Move], watch: Watch, ai: AIOutcome?) {
         continuation.yield(Report(moves: moves, folderID: watch.folder.id, ai: ai))
+    }
+
+    private func isPatient(_ dir: URL, watch: Watch) -> Bool {
+        watch.unsettledSince[dir.path].map { Date.now.timeIntervalSince($0) < Self.folderPatience } ?? true
+    }
+
+    private func noteSettling(_ dir: URL, deferred: Bool, watch: Watch) {
+        watch.unsettledSince[dir.path] = deferred ? watch.unsettledSince[dir.path] ?? .now : nil
+    }
+
+    /// Runs again when new files have settled. One retry per folder, however many events arrive meanwhile.
+    private func retryOnceSettled(_ dir: URL, deep: Bool, watch: Watch) {
+        let key = "\(deep) \(dir.path)"
+        guard watch.settling.insert(key).inserted else { return }
+        let delay = Organizer.settleTime + 1
+        queue.asyncAfter(deadline: .now() + delay) { [weak watch] in watch?.settling.remove(key) }
+        retry(dir, deep: deep, watch: watch, after: delay)
     }
 
     /// Runs again later, but only if this folder is still being watched.
@@ -259,6 +293,10 @@ private final class Watch: @unchecked Sendable {
     weak var engine: Engine?
     var stream: FSEventStreamRef?
     var scopedURL: URL?
+    /// Retries already waiting for new files to settle.
+    var settling = Set<String>()
+    /// When each folder that is still changing was first found changing.
+    var unsettledSince: [String: Date] = [:]
 
     var deep: Bool { folder.depth == .deep }
 

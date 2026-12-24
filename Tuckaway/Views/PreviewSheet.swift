@@ -171,7 +171,7 @@ struct PreviewSheet: View {
         guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
         failure = nil
         do {
-            let result = try await Preview.plan(for: draft, ai: model.ai, apiKey: model.openRouterKey) { stage in
+            let result = try await Preview.plan(for: draft, ai: model.ai, apiKey: model.openRouterKey, rules: model.skipRules) { stage in
                 await MainActor.run { self.stage = stage }
             }
             plan = result

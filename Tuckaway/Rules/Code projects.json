@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "Code projects",
+  "description": "Git repositories, app projects and the folders their tools create.",
+  "foldersNamed": ["node_modules", ".venv", "venv", "Pods", "DerivedData"],
+  "foldersContaining": [
+    ".git", ".hg", ".svn", "node_modules", "Pods", "package.json", "Package.swift", "*.xcodeproj", "*.xcworkspace",
+    "Cargo.toml", "go.mod", "pyproject.toml", "requirements.txt", "composer.json", "Gemfile",
+    "pom.xml", "build.gradle", "build.gradle.kts", "CMakeLists.txt", "Makefile", "*.sln"
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "name": "Marked folders",
+  "description": "Any folder you put an empty file named .tuckawayskip in.",
+  "foldersContaining": [".tuckawayskip"]
+}
