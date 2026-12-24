@@ -49,6 +49,7 @@ final class Engine: @unchecked Sendable {
 
     /// Starts watching new folders, stops removed ones and restarts any whose settings changed.
     func update(folders: [WatchedFolder], ai: AIConfig, apiKey: String) {
+        Trace.call()
         queue.async {
             if ai != self.ai || apiKey != self.apiKey {
                 self.ai = ai
@@ -62,6 +63,7 @@ final class Engine: @unchecked Sendable {
     }
 
     func organizeAll() {
+        Trace.call()
         queue.async {
             for watch in self.watches.values { self.run(watch.root, deep: watch.deep, watch: watch) }
         }
@@ -70,6 +72,7 @@ final class Engine: @unchecked Sendable {
     // MARK: - Queue-confined
 
     private func apply(_ folders: [WatchedFolder]) {
+        Trace.call("\(folders.count) folders")
         let wanted = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
         for (id, watch) in watches where wanted[id] != watch.folder {
             watch.stop()
@@ -84,11 +87,13 @@ final class Engine: @unchecked Sendable {
     }
 
     private func start(_ folder: WatchedFolder) -> Watch? {
+        Trace.call()
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: folder.bookmark, options: .withSecurityScope, bookmarkDataIsStale: &stale),
               url.startAccessingSecurityScopedResource()
         else {
             log.error("No access to \(folder.path, privacy: .private)")
+            Trace.error("No access to a watched folder")
             return nil
         }
         // shortcut: a stale bookmark still resolves this launch but is not re-saved; re-save it if users report lost folders.
@@ -126,6 +131,7 @@ final class Engine: @unchecked Sendable {
     }
 
     private func handle(paths: [String], flags: [FSEventStreamEventFlags], in watch: Watch) {
+        Trace.call("\(paths.count) events")
         let rootPath = watch.root.path
         var shallow = Set<String>()
         var deep = Set<String>()
@@ -167,8 +173,12 @@ final class Engine: @unchecked Sendable {
     }
 
     private func run(_ dir: URL, deep: Bool, watch: Watch) {
+        let done = Trace.begin("deep \(deep)")
+        var moved = 0
+        defer { done("moved \(moved)") }
         if ai.isOn, let sort = watch.folder.aiSort { return runAI(dir, deep: deep, watch: watch, sort: sort) }
         let result = Organizer.organize(dir, deep: deep, dryRun: false)
+        moved = result.moves.count
         if !result.moves.isEmpty { yield(result.moves, watch: watch, ai: nil) }
         if result.deferred { retry(dir, deep: deep, watch: watch, after: Organizer.settleTime + 1) }
     }
@@ -185,6 +195,7 @@ final class Engine: @unchecked Sendable {
             groups[file.base, default: []].append(file)
         }
 
+        Trace.call("\(found.files.count) found, \(groups.count) groups to ask about")
         for (base, files) in groups {
             let existing = Organizer.existingFolders(in: base, style: sort.style)
             let urls = Set(files.map(\.url))
@@ -206,6 +217,7 @@ final class Engine: @unchecked Sendable {
         _ result: Result<[(file: URL, folder: URL)], any Error>, urls: Set<URL>, base: URL, watch: Watch, sort: WatchedFolder.AISort
     ) {
         inFlight.subtract(urls)
+        Trace.call("\(urls.count) files")
         guard watch.stream != nil, ai.isOn, watch.folder.aiSort == sort else { return } // stopped or settings changed while waiting
         switch result {
         case .success(let placements):
@@ -216,6 +228,7 @@ final class Engine: @unchecked Sendable {
             yield(Organizer.move(placements, dryRun: false, markFolders: sort.style == .ownFolders), watch: watch, ai: .ok)
         case .failure(let error):
             log.error("AI sort failed: \(error.localizedDescription, privacy: .public)")
+            Trace.error("AI sort failed", error)
             let count = failures[base, default: 0]
             failures[base] = count + 1
             let wait = min(Self.aiCooldown * pow(2, Double(min(count, 10))), Self.aiMaxCooldown)
@@ -231,6 +244,7 @@ final class Engine: @unchecked Sendable {
 
     /// Runs again later, but only if this folder is still being watched.
     private func retry(_ dir: URL, deep: Bool, watch: Watch, after delay: TimeInterval) {
+        Trace.call("in \(Int(delay))s")
         queue.asyncAfter(deadline: .now() + delay) { [weak watch] in
             guard let watch, watch.stream != nil else { return }
             self.run(dir, deep: deep, watch: watch)
@@ -255,6 +269,7 @@ private final class Watch: @unchecked Sendable {
     }
 
     func stop() {
+        Trace.call()
         if let stream {
             FSEventStreamStop(stream)
             FSEventStreamInvalidate(stream)

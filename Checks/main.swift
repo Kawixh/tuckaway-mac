@@ -80,3 +80,13 @@ let w2 = typed.appending(path: "Documents/w2.pdf")
 assert(Organizer.move([(w2, typed.appending(path: "Documents"))], dryRun: true, markFolders: false).isEmpty, "a file already in place isn't renamed")
 assert(Organizer.move([(w2, typed.appending(path: "Documents/Taxes"))], dryRun: true, markFolders: false).count == 1, "re-sorting into a subfolder moves it")
 print("AI sorting checks passed")
+
+// Loop detector: warns once at the limit, stays quiet, then reports what it skipped.
+var repeats = RepeatCounter()
+let t0 = Date.now
+let verdicts = (1...60).map { _ in repeats.hit("a", at: t0) }
+assert(verdicts[48] == .log(skipped: 0) && verdicts[49] == .loop && verdicts[50...].allSatisfy { $0 == .skip }, "warns once at the limit")
+assert(repeats.hit("b", at: t0) == .log(skipped: 0), "other keys are unaffected")
+assert(repeats.hit("a", at: t0 + 6) == .log(skipped: 10), "reports skipped repeats in the next window")
+assert(repeats.hit("a", at: t0 + 12) == .log(skipped: 0), "slow repeats aren't a loop")
+print("Trace checks passed")

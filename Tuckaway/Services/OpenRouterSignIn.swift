@@ -6,6 +6,8 @@ extension OpenRouter {
     /// Signs in through the browser with OpenRouter's PKCE flow and returns a new API key.
     /// OpenRouter makes a new key on every sign-in, so the app only offers this while it has no key.
     static func signIn() async throws -> String {
+        let done = Trace.begin()
+        defer { done("") }
         let verifier = base64URL(Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }))
         let challenge = base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
         let state = UUID().uuidString

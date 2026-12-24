@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var pendingFolder: WatchedFolder?
 
     var body: some View {
+        let _ = Trace.render(Self.self)
         NavigationSplitView {
             List(selection: $selection) {
                 Label("General", systemImage: "gearshape").tag(Pane.general)
@@ -90,6 +91,7 @@ private struct GeneralSettingsView: View {
     @Bindable var model: AppModel
 
     var body: some View {
+        let _ = Trace.render(Self.self)
         Form {
             AISettingsSection(model: model)
             if model.folders.isEmpty {

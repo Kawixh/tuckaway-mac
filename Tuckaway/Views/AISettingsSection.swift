@@ -9,6 +9,7 @@ struct AISettingsSection: View {
     @State private var signInError: String?
 
     var body: some View {
+        let _ = Trace.render(Self.self)
         Section {
             Toggle("Sort with AI", isOn: $model.ai.isOn)
             if model.ai.isOn { providerRows }
@@ -104,6 +105,7 @@ struct AISettingsSection: View {
                 model.openRouterKey = try await OpenRouter.signIn()
             } catch is CancellationError {
             } catch {
+                Trace.error("Sign-in failed", error)
                 signInError = error.localizedDescription
             }
         }

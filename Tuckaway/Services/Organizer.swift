@@ -97,6 +97,7 @@ enum Organizer {
                     try fm.moveItem(at: file, to: target)
                 } catch {
                     log.error("Move failed for \(file.path, privacy: .private): \(error.localizedDescription)")
+                    Trace.error("Move failed", error)
                     continue
                 }
             }

@@ -162,8 +162,11 @@ enum OpenRouter {
     }
 
     static func send<T: Decodable>(_ request: URLRequest, as type: T.Type) async throws -> T {
+        let done = Trace.begin(request.url?.path ?? "")
+        var status = 0
+        defer { done("HTTP \(status)") }
         let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             switch status {
             case 401: throw Failure(message: "OpenRouter didn't accept the API key. Remove it in Settings → General and sign in again.")

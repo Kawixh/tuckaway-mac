@@ -5,6 +5,7 @@ struct MenuContent: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
+        let _ = Trace.render(Self.self)
         Text(model.statusText)
 
         Button("Organize Now") { model.organizeNow() }
@@ -33,6 +34,11 @@ struct MenuContent: View {
             }
         }
         .keyboardShortcut(",")
+
+        Button("Show Logs in Finder") {
+            Trace.writeSummary()
+            NSWorkspace.shared.activateFileViewerSelecting([Trace.file])
+        }
 
         Button("Quit Tuckaway") { NSApp.terminate(nil) }
             .keyboardShortcut("q")

@@ -14,10 +14,13 @@ enum AISorter {
     static func place(
         _ files: [Organizer.Candidate], existing: [String], sort: WatchedFolder.AISort, config: AIConfig, apiKey: String
     ) async throws -> [(file: URL, folder: URL)] {
+        let done = Trace.begin("\(files.count) files")
+        defer { done("") }
         var placements: [(file: URL, folder: URL)] = []
         let size = sort.readsContents ? batchSizeWithText : batchSize
         for start in stride(from: 0, to: files.count, by: size) {
             try Task.checkCancellation()
+            Trace.call("batch at \(start) of \(files.count)")
             let batch = Array(files[start..<min(start + size, files.count)])
             let names = batch.map(\.url.lastPathComponent)
             let picks: [Int: String]

@@ -21,6 +21,7 @@ struct PreviewSheet: View {
     }
 
     var body: some View {
+        let _ = Trace.render(Self.self)
         VStack(spacing: 0) {
             Form {
                 Section {
@@ -165,6 +166,7 @@ struct PreviewSheet: View {
     }
 
     private func refresh() async {
+        Trace.call()
         // Settings can change in quick succession; only preview the one the user stops on.
         guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
         failure = nil
@@ -176,6 +178,7 @@ struct PreviewSheet: View {
             stage = nil
         } catch is CancellationError {
         } catch {
+            Trace.error("Preview failed", error)
             failure = error.localizedDescription
             stage = nil
         }

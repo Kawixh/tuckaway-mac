@@ -22,7 +22,10 @@ enum FolderScanner {
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: folder.bookmark, options: .withSecurityScope, bookmarkDataIsStale: &stale),
               url.startAccessingSecurityScopedResource()
-        else { return nil }
+        else {
+            Trace.error("No access to a watched folder")
+            return nil
+        }
         defer { url.stopAccessingSecurityScopedResource() }
         return scan(url, progress: progress)
     }
@@ -31,9 +34,12 @@ enum FolderScanner {
     static func scan(_ root: URL, progress: (FolderStats) -> Void = { _ in }) -> FolderStats? {
         // The enumerator treats a blocked folder as empty; listing it fails, e.g. when macOS privacy settings deny access.
         do { _ = try FileManager.default.contentsOfDirectory(atPath: root.path) } catch {
+            Trace.error("Folder can't be read", error)
             return nil
         }
         var stats = FolderStats()
+        let done = Trace.begin()
+        defer { done("\(stats.files) files, \(stats.folders) folders\(Task.isCancelled ? ", cancelled" : "")") }
         let clock = ContinuousClock()
         var lastReport = clock.now
         guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: .skipsHiddenFiles) else {

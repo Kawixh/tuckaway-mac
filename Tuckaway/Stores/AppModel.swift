@@ -41,6 +41,7 @@ final class AppModel {
     }
 
     init() {
+        Trace.start()
         let defaults = UserDefaults.standard
         folders = defaults.data(forKey: Keys.folders)
             .flatMap { try? JSONDecoder().decode([WatchedFolder].self, from: $0) } ?? []
@@ -63,11 +64,13 @@ final class AppModel {
     }
 
     func organizeNow() {
+        Trace.call()
         engine.organizeAll()
     }
 
     /// A folder ready to preview and add, or nil if it's already watched or can't be bookmarked.
     func newFolder(at url: URL) -> WatchedFolder? {
+        Trace.call()
         guard !folders.contains(where: { $0.path == url.path }) else { return nil }
         let granted = url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
@@ -76,6 +79,7 @@ final class AppModel {
     }
 
     func remove(_ folder: WatchedFolder) {
+        Trace.call()
         folders.removeAll { $0.id == folder.id }
     }
 
@@ -84,6 +88,7 @@ final class AppModel {
     }
 
     private func record(_ report: Engine.Report) {
+        Trace.call("\(report.moves.count) moves")
         switch report.ai {
         case .ok: aiErrors[report.folderID] = nil
         case .failed(let message): aiErrors[report.folderID] = message
@@ -100,10 +105,12 @@ final class AppModel {
     }
 
     private func save() {
+        Trace.call()
         UserDefaults.standard.set(try? JSONEncoder().encode(folders), forKey: Keys.folders)
     }
 
     private func sync() {
+        Trace.call()
         engine.update(folders: folders, ai: ai, apiKey: openRouterKey)
     }
 }

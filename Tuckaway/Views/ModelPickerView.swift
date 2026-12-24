@@ -24,6 +24,7 @@ struct ModelPickerView: View {
     @State private var sortOrder = [KeyPathComparator(\OpenRouter.Model.shortName)]
 
     var body: some View {
+        let _ = Trace.render(Self.self)
         VStack(spacing: 0) {
             header
             Divider()
@@ -173,6 +174,7 @@ struct ModelPickerView: View {
     }
 
     private func fetchProviderModels() async {
+        Trace.call()
         let missing = namedProviders.filter { served[$0] == nil }
         loadingProviders = Set(missing)
         defer { loadingProviders = [] }
@@ -189,6 +191,7 @@ struct ModelPickerView: View {
     }
 
     private func load() async {
+        Trace.call()
         loadError = nil
         do {
             async let list = OpenRouter.models()
@@ -198,6 +201,7 @@ struct ModelPickerView: View {
             providers = ((try? await known) ?? []).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             selection = currentID
         } catch {
+            Trace.error("Model list failed", error)
             loadError = error.localizedDescription
         }
     }

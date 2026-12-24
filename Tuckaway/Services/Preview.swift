@@ -21,6 +21,8 @@ enum Preview {
     static func plan(
         for folder: WatchedFolder, ai: AIConfig, apiKey: String, stage: @Sendable (Stage) async -> Void
     ) async throws -> Plan {
+        let done = Trace.begin()
+        defer { done("") }
         var stale = false
         let url = try URL(resolvingBookmarkData: folder.bookmark, options: .withSecurityScope, bookmarkDataIsStale: &stale)
         guard url.startAccessingSecurityScopedResource() else {

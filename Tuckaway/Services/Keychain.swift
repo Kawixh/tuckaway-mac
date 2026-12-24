@@ -6,6 +6,8 @@ enum Keychain {
     private static let service = "com.kawish.Tuckaway"
 
     static func read(_ account: String) -> String {
+        let done = Trace.begin() // can block on a macOS password prompt
+        defer { done("") }
         var query = base(account)
         query[kSecReturnData as String] = true
         var result: CFTypeRef?
@@ -14,6 +16,8 @@ enum Keychain {
     }
 
     static func write(_ value: String, for account: String) {
+        let done = Trace.begin() // can block on a macOS password prompt
+        defer { done("") }
         SecItemDelete(base(account) as CFDictionary)
         guard !value.isEmpty else { return }
         var item = base(account)

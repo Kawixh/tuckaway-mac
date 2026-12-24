@@ -18,6 +18,7 @@ struct FolderDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let _ = Trace.render(Self.self)
         Form {
             Section {
                 LabeledContent("Location") {
@@ -159,6 +160,7 @@ struct FolderDetailView: View {
     }
 
     private func scan() async {
+        Trace.call()
         let folder = folder
         let (tallies, sink) = AsyncStream.makeStream(of: FolderStats.self, bufferingPolicy: .bufferingNewest(1))
         // Detached so the walk stays off the main thread; cancelled by hand since detached tasks don't inherit it.
