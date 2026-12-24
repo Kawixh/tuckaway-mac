@@ -52,7 +52,7 @@ enum Preview {
             let sample = files.prefix(aiLimit)
             for (base, group) in Dictionary(grouping: sample, by: \.base) {
                 try Task.checkCancellation()
-                let existing = Organizer.existingFolders(in: base, style: sort.style, rules: rules)
+                let existing = Organizer.existingFolders(in: base, root: root, style: sort.style, rules: rules)
                 placements += try await AISorter.place(Array(group), existing: existing, sort: sort, config: ai, apiKey: apiKey)
             }
         }

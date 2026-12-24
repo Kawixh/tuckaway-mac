@@ -11,11 +11,11 @@ struct SkipRule: Codable, Hashable, Sendable {
     var version = currentVersion
     var name = ""
     var description: String?
-    /// Skip folders with these names.
+    /// Skip folders with these names, or at these paths inside the watched folder.
     var foldersNamed: [String] = []
     /// Skip folders that directly contain something with one of these names.
     var foldersContaining: [String] = []
-    /// Skip loose files with these names.
+    /// Skip loose files with these names, or at these paths inside the watched folder.
     var filesNamed: [String] = []
 
     struct Problem: LocalizedError, Hashable {
@@ -52,7 +52,23 @@ struct SkipRule: Codable, Hashable, Sendable {
             let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { throw Problem(message: "The rule contains an empty name.") }
             if trimmed != pattern { throw Problem(message: "\"\(pattern)\" starts or ends with a space, so it wouldn't match.") }
-            if pattern.contains("/") { throw Problem(message: "\"\(pattern)\" contains a slash. Rules match single names, not paths.") }
+        }
+        if let path = foldersContaining.first(where: { $0.contains("/") }) {
+            throw Problem(message: "\"\(path)\" is a path. Folders containing only takes names.")
+        }
+        for path in foldersNamed + filesNamed where path.contains("/") {
+            // A path that can never match would quietly protect nothing.
+            if ["~", "/Users/", "/Volumes/"].contains(where: path.hasPrefix) {
+                throw Problem(message: "\"\(path)\" starts outside the watched folder. Start inside it, like Work/Clients.")
+            }
+            let parts = path.trimmingPrefix("/").split(separator: "/", omittingEmptySubsequences: false)
+            let names = parts.last == "" ? parts.dropLast() : parts[...]
+            if names.isEmpty || names.contains(where: { ["", ".", ".."].contains($0) }) {
+                throw Problem(message: "\"\(path)\" isn't a path Tuckaway can match. Write it like Work/Clients.")
+            }
+        }
+        if let path = filesNamed.first(where: { $0.hasSuffix("/") }) {
+            throw Problem(message: "\"\(path)\" ends with a slash, so it's a folder. Use Folders named for it.")
         }
     }
 

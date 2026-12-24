@@ -7,8 +7,29 @@ struct SkipRulesView: View {
 
     /// Something that would let Tuckaway into folders a rule protects, waiting for the user to confirm.
     private struct Loosening {
+        enum Change {
+            case turnOff, delete
+            case limit(Set<String>)
+        }
+
         let entry: RuleStore.Entry
-        let isDeletion: Bool
+        let change: Change
+
+        var title: String {
+            switch change {
+            case .turnOff: "Turn off “\(entry.name)”?"
+            case .delete: "Delete “\(entry.name)”?"
+            case .limit(let paths): "Use “\(entry.name)” only in \(RuleFolderItems.summary(paths))?"
+            }
+        }
+
+        var button: String {
+            switch change {
+            case .turnOff: "Turn Off"
+            case .delete: "Delete Rule"
+            case .limit: "Use Only There"
+            }
+        }
     }
 
     @State private var draft: RuleDraft?
@@ -47,25 +68,25 @@ struct SkipRulesView: View {
         .onAppear { model.reloadRules() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.reloadRules() }
         .sheet(item: $draft) { draft in
-            RuleEditor(draft: draft) { try model.saveRule($0, replacing: draft.entry) }
+            RuleEditor(model: model, draft: draft)
         }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json]) { result in
             attempt { try model.importRule(from: result.get()) }
         }
         .confirmationDialog(
-            loosening.map { "\($0.isDeletion ? "Delete" : "Turn off") “\($0.entry.name)”?" } ?? "",
+            loosening?.title ?? "",
             isPresented: Binding(get: { loosening != nil }, set: { if !$0 { loosening = nil } }),
             presenting: loosening
-        ) { change in
-            Button(change.isDeletion ? "Delete Rule" : "Turn Off", role: .destructive) {
-                if change.isDeletion {
-                    attempt { try model.deleteRule(change.entry) }
-                } else {
-                    model.setRule(change.entry, isOn: false)
+        ) { loosening in
+            Button(loosening.button, role: .destructive) {
+                switch loosening.change {
+                case .turnOff: model.setRule(loosening.entry, isOn: false)
+                case .delete: attempt { try model.deleteRule(loosening.entry) }
+                case .limit(let paths): model.setFolders(paths, for: loosening.entry)
                 }
             }
         } message: { _ in
-            Text("Tuckaway may start moving files inside folders this rule protects.")
+            Text("Tuckaway may start moving files this rule protects now.")
         }
         .alert("Couldn’t Change the Rule", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
         } message: {
@@ -74,119 +95,64 @@ struct SkipRulesView: View {
     }
 
     private func row(_ entry: RuleStore.Entry) -> some View {
-        HStack {
-            Toggle(isOn: Binding(
-                get: { !model.disabledRules.contains(entry.id) },
-                set: { if $0 { model.setRule(entry, isOn: true) } else { loosening = .init(entry: entry, isDeletion: false) } }
-            )) {
-                Text(entry.name)
-                switch entry.result {
-                case .success(let rule):
-                    if let description = rule.description, !description.isEmpty { Text(description) }
-                    Text(rule.patterns.formatted(.list(type: .and, width: .narrow))).lineLimit(2).help(rule.patterns.joined(separator: "\n"))
-                case .failure(let problem):
-                    Text("\(problem.message) Sorting is paused until you fix this, turn it off or delete it.").foregroundStyle(.orange)
-                }
+        LabeledContent {
+            // The switch comes last so it lines up with the rows that have no menu.
+            HStack(spacing: 10) {
+                if !entry.isBuiltIn || !model.folders.isEmpty { actions(entry) }
+                Toggle(entry.name, isOn: Binding(
+                    get: { !model.disabledRules.contains(entry.id) },
+                    set: { if $0 { model.setRule(entry, isOn: true) } else { loosening = .init(entry: entry, change: .turnOff) } }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini) // the size forms give their own switches
+            }
+        } label: {
+            Text(entry.name)
+            switch entry.result {
+            case .success(let rule):
+                if let description = rule.description, !description.isEmpty { Text(description) }
+                Text(rule.patterns.formatted(.list(type: .and, width: .narrow))).lineLimit(2).help(rule.patterns.joined(separator: "\n"))
+            case .failure(let problem):
+                Text("\(problem.message) Sorting is paused until you fix this, turn it off or delete it.").foregroundStyle(.orange)
+            }
+            if let paths = model.ruleFolders[entry.id] { Text("Only in \(RuleFolderItems.summary(paths))") }
+        }
+    }
+
+    private func actions(_ entry: RuleStore.Entry) -> some View {
+        Menu("Actions for \(entry.name)", systemImage: "ellipsis.circle") {
+            if !entry.isBuiltIn {
+                if let rule = entry.rule { Button("Edit…") { draft = RuleDraft(entry: entry, rule: rule) } }
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([entry.file]) }
+            }
+            if !model.folders.isEmpty {
+                Menu("Use In") { RuleFolderItems(folders: model.folders, paths: folders(of: entry)) }
             }
             if !entry.isBuiltIn {
-                Menu("Actions for \(entry.name)", systemImage: "ellipsis.circle") {
-                    if let rule = entry.rule { Button("Edit…") { draft = RuleDraft(entry: entry, rule: rule) } }
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([entry.file]) }
-                    Divider()
-                    Button("Delete…", role: .destructive) { loosening = .init(entry: entry, isDeletion: true) }
-                }
-                .labelStyle(.iconOnly)
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
+                Divider()
+                Button("Delete…", role: .destructive) { loosening = .init(entry: entry, change: .delete) }
             }
         }
+        .labelStyle(.iconOnly)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    /// Asks first when a folder that has the rule now would lose it.
+    private func folders(of entry: RuleStore.Entry) -> Binding<Set<String>?> {
+        Binding(get: { model.ruleFolders[entry.id] }, set: { new in
+            let old = model.ruleFolders[entry.id] ?? Set(model.folders.map(\.path))
+            if let new, !old.isSubset(of: new), !model.disabledRules.contains(entry.id) {
+                loosening = .init(entry: entry, change: .limit(new))
+            } else {
+                model.setFolders(new, for: entry)
+            }
+        })
     }
 
     private func attempt(_ change: () throws -> Void) {
         do { try change() } catch { self.error = error.localizedDescription }
-    }
-}
-
-struct RuleDraft: Identifiable {
-    let id = UUID()
-    /// Nil for a new rule.
-    let entry: RuleStore.Entry?
-    let rule: SkipRule
-}
-
-/// Name and three lists of names, one per line, so nobody has to write JSON.
-private struct RuleEditor: View {
-    let draft: RuleDraft
-    let onSave: (SkipRule) throws -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var name: String
-    @State private var foldersNamed: String
-    @State private var foldersContaining: String
-    @State private var filesNamed: String
-    @State private var error: String?
-
-    init(draft: RuleDraft, onSave: @escaping (SkipRule) throws -> Void) {
-        self.draft = draft
-        self.onSave = onSave
-        _name = State(initialValue: draft.rule.name)
-        _foldersNamed = State(initialValue: draft.rule.foldersNamed.joined(separator: "\n"))
-        _foldersContaining = State(initialValue: draft.rule.foldersContaining.joined(separator: "\n"))
-        _filesNamed = State(initialValue: draft.rule.filesNamed.joined(separator: "\n"))
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                TextField("Name", text: $name, prompt: Text("My projects"))
-                names("Skip folders named", $foldersNamed, example: "node_modules or *.bundle")
-                names("Skip folders that contain", $foldersContaining, example: ".git or *.xcodeproj")
-                names("Skip files named", $filesNamed, example: "*.psd")
-            }
-            .formStyle(.grouped)
-            Divider()
-            HStack {
-                Text(error ?? "One name per line. * stands for any text.")
-                    .font(.callout)
-                    .foregroundStyle(error == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save", action: save).keyboardShortcut(.defaultAction)
-            }
-            .padding(12)
-        }
-        .frame(width: 480, height: 520)
-    }
-
-    private func names(_ title: String, _ text: Binding<String>, example: String) -> some View {
-        Section {
-            TextEditor(text: text)
-                .font(.body.monospaced())
-                .frame(height: 64)
-                .accessibilityLabel(title)
-        } header: {
-            Text(title)
-        } footer: {
-            Text("For example \(example)").foregroundStyle(.secondary)
-        }
-    }
-
-    private func save() {
-        var rule = draft.rule // keeps the description of an imported rule
-        rule.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        rule.foldersNamed = lines(foldersNamed)
-        rule.foldersContaining = lines(foldersContaining)
-        rule.filesNamed = lines(filesNamed)
-        do {
-            try onSave(rule)
-            dismiss()
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
-    private func lines(_ text: String) -> [String] {
-        text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 }

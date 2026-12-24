@@ -126,7 +126,7 @@ enum OpenRouter {
             "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
         ]
         if let schema, model.supportsStructuredOutput {
-            body["response_format"] = ["type": "json_schema", "json_schema": ["name": "sort_plan", "strict": true, "schema": schema]]
+            body["response_format"] = ["type": "json_schema", "json_schema": ["name": "reply", "strict": true, "schema": schema]]
         }
         if let effort = config.effort { body["reasoning"] = ["effort": effort] }
         if let tag = config.endpoint { body["provider"] = ["order": [tag], "allow_fallbacks": false] }

@@ -31,6 +31,12 @@ final class AppModel {
         didSet { UserDefaults.standard.set(disabledRules.sorted(), forKey: Keys.disabledRules) }
     }
 
+    /// Watched folder paths for each rule that isn't used everywhere. Paths, so removing a folder and adding it again keeps its rules.
+    /// Losing this setting makes rules apply everywhere, which only protects more.
+    private(set) var ruleFolders: [String: Set<String>] {
+        didSet { UserDefaults.standard.set(ruleFolders.mapValues { $0.sorted() }, forKey: Keys.ruleFolders) }
+    }
+
     /// The last AI failure per folder, cleared when the AI next answers.
     private(set) var aiErrors: [UUID: String] = [:]
 
@@ -46,6 +52,7 @@ final class AppModel {
         static let legacyDryRun = "dryRun"
         static let ai = "ai"
         static let disabledRules = "disabledRules"
+        static let ruleFolders = "ruleFolders"
         static let openRouterKey = "openrouter-api-key"
     }
 
@@ -57,6 +64,7 @@ final class AppModel {
         ai = defaults.data(forKey: Keys.ai).flatMap { try? JSONDecoder().decode(AIConfig.self, from: $0) } ?? AIConfig()
         openRouterKey = Keychain.read(Keys.openRouterKey)
         disabledRules = Set(defaults.stringArray(forKey: Keys.disabledRules) ?? [])
+        ruleFolders = (defaults.dictionary(forKey: Keys.ruleFolders) as? [String: [String]] ?? [:]).mapValues(Set.init)
         rules = RuleStore.load()
         defaults.removeObject(forKey: Keys.legacyDryRun)
         sync()
@@ -67,7 +75,7 @@ final class AppModel {
     }
 
     var statusText: String {
-        if skipRules.isPaused { return "Paused: a skip rule can't be read" }
+        if folders.contains(where: { skipRules(for: $0).isPaused }) { return "Paused: a skip rule can't be read" }
         return switch folders.count {
         case 0: "No folders yet"
         case 1: "Watching 1 folder"
@@ -101,11 +109,18 @@ final class AppModel {
 
     // MARK: - Skip rules
 
-    /// The rules that are on. One that can't be read pauses sorting, since ignoring it could unprotect files.
-    var skipRules: SkipRules {
-        let active = rules.filter { !disabledRules.contains($0.id) }
-        return SkipRules(active.compactMap(\.rule), isPaused: active.contains { $0.rule == nil })
+    func skipRules(for folder: WatchedFolder) -> SkipRules {
+        RuleStore.rules(for: folder.path, from: rules, off: disabledRules, limits: ruleFolders)
     }
+
+    /// Uses a rule only in the watched folders at these paths, or in every folder when nil.
+    func setFolders(_ paths: Set<String>?, for entry: RuleStore.Entry) {
+        ruleFolders[entry.id] = paths
+        sync()
+    }
+
+    /// AI writes rules through OpenRouter only.
+    var canWriteRules: Bool { ai.isOn && ai.provider == .openRouter && ai.model != nil && !openRouterKey.isEmpty }
 
     func reloadRules() {
         Trace.call()
@@ -118,22 +133,24 @@ final class AppModel {
         sync()
     }
 
-    /// Saves a new rule, or changes `entry`.
-    func saveRule(_ rule: SkipRule, replacing entry: RuleStore.Entry?) throws {
+    /// Saves a new rule, or changes `entry`. `folders` works as in `setFolders`.
+    func saveRule(_ rule: SkipRule, replacing entry: RuleStore.Entry?, folders: Set<String>?) throws {
         let saved = try RuleStore.save(rule, to: entry?.file)
         if entry == nil { disabledRules.remove(saved.id) } // a new rule is on, even if an old one with this file name was off
+        ruleFolders[saved.id] = folders
         reloadRules()
     }
 
     func importRule(from url: URL) throws {
         let granted = url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
-        try saveRule(RuleStore.entry(url, isBuiltIn: false).result.get(), replacing: nil)
+        try saveRule(RuleStore.entry(url, isBuiltIn: false).result.get(), replacing: nil, folders: nil)
     }
 
     func deleteRule(_ entry: RuleStore.Entry) throws {
         try FileManager.default.trashItem(at: entry.file, resultingItemURL: nil)
         disabledRules.remove(entry.id)
+        ruleFolders[entry.id] = nil
         reloadRules()
     }
 
@@ -161,6 +178,7 @@ final class AppModel {
 
     private func sync() {
         Trace.call()
-        engine.update(folders: folders, ai: ai, apiKey: openRouterKey, rules: skipRules)
+        let rules = Dictionary(folders.map { ($0.id, skipRules(for: $0)) }, uniquingKeysWith: { first, _ in first })
+        engine.update(folders: folders, ai: ai, apiKey: openRouterKey, rules: rules)
     }
 }

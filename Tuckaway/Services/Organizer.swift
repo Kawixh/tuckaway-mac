@@ -66,8 +66,8 @@ enum Organizer {
         for item in items {
             let values = try? item.resourceValues(forKeys: keys)
             let isPackage = values?.isPackage == true
-            if values?.isSymbolicLink == true, rules.skipsName(ofFolder: item) { continue }
-            if values?.isDirectory == true, rules.skipsFolder(item) { continue }
+            if values?.isSymbolicLink == true, rules.skipsName(ofFolder: item, under: root) { continue }
+            if values?.isDirectory == true, rules.skipsFolder(item, under: root) { continue }
             if values?.isDirectory == true, !isPackage {
                 if includeTypeFolders, Category.folderNames.contains(item.lastPathComponent) {
                     let inside = candidates(in: item, root: root, deep: false, waitsForFolder: false, rules: rules, now: now)
@@ -82,7 +82,7 @@ enum Organizer {
                 }
                 continue
             }
-            if rules.skipsFile(item) { continue }
+            if rules.skipsFile(item, under: root) { continue }
             if let changed = values?.attributeModificationDate, now.timeIntervalSince(changed) < settleTime {
                 deferred = true
                 continue
@@ -113,7 +113,7 @@ enum Organizer {
 
         for (file, folder) in placements {
             if folder.standardizedFileURL.path == file.deletingLastPathComponent().standardizedFileURL.path { continue }
-            if isBlocked(file.deletingLastPathComponent()) || isBlocked(folder) || rules.skipsFile(file) { continue }
+            if isBlocked(file.deletingLastPathComponent()) || isBlocked(folder) || rules.skipsFile(file, under: root) { continue }
             guard fm.fileExists(atPath: file.path) else { continue } // gone already; don't leave an empty folder behind
             let target = freeName(for: file.lastPathComponent, in: folder, claimed: &claimed)
             if !dryRun {
@@ -133,14 +133,14 @@ enum Organizer {
     }
 
     /// Folder names worth showing the AI so it reuses them: top-level folders, or folders inside each category.
-    static func existingFolders(in dir: URL, style: WatchedFolder.AISort.Style, rules: SkipRules) -> [String] {
+    static func existingFolders(in dir: URL, root: URL, style: WatchedFolder.AISort.Style, rules: SkipRules) -> [String] {
         func subfolders(_ url: URL) -> [String] {
             let items = (try? FileManager.default.contentsOfDirectory(
                 at: url, includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey], options: .skipsHiddenFiles
             )) ?? []
             return items.filter {
                 let values = try? $0.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
-                return values?.isDirectory == true && values?.isPackage != true && !rules.skipsFolder($0)
+                return values?.isDirectory == true && values?.isPackage != true && !rules.skipsFolder($0, under: root)
             }.map(\.lastPathComponent)
         }
         switch style {

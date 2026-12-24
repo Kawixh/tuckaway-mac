@@ -71,7 +71,7 @@ let aiMoves = Organizer.move([(file, ai.appending(path: "Taxes 2025"))], root: r
 assert(aiMoves.count == 1 && exists("ai/Taxes 2025/scan_001.pdf"), "AI folder gets the file")
 assert(Organizer.isSorted(ai.appending(path: "Taxes 2025")), "AI folder is marked")
 assert(Organizer.candidates(in: ai, root: ai, deep: true, rules: none, now: later).files.isEmpty, "deep mode skips marked folders")
-assert(Organizer.existingFolders(in: ai, style: .ownFolders, rules: none) == ["Taxes 2025"], "existing folders are offered to the AI")
+assert(Organizer.existingFolders(in: ai, root: ai, style: .ownFolders, rules: none) == ["Taxes 2025"], "existing folders are offered to the AI")
 
 // AI can re-sort files already in a type folder; files placed where they already are don't move.
 touch("typed/Documents/w2.pdf")
@@ -107,21 +107,63 @@ func problem(_ json: String) -> String? {
 }
 assert(problem(#"{"version":1,"name":"x","foldersNamed":["a"]}"#) == nil, "a minimal rule is valid")
 for bad in [#"{"version":1,"name":"x","folderNamed":["a"]}"#, #"{"version":2,"name":"x","foldersNamed":["a"]}"#, #"{"version":1,"name":"x"}"#,
-            #"{"version":1,"name":"x","foldersNamed":["a/b"]}"#, #"{"version":1,"name":"x","foldersNamed":[""]}"#, #"{"version":1,"name":"x","foldersNamed":"a"}"#,
+            #"{"version":1,"name":"x","foldersContaining":["a/b"]}"#, #"{"version":1,"name":"x","foldersNamed":[""]}"#, #"{"version":1,"name":"x","foldersNamed":"a"}"#,
             #"{"name":"x","foldersNamed":["a"]}"#, #"{"version":1,"name":"x","foldersNamed":["a "]}"#, "nope"] {
     assert(problem(bad) != nil, "refused: \(bad)")
 }
 let custom = SkipRule(name: "Mine", foldersNamed: ["Übung*"], filesNamed: ["*.PSD", "odd[1]?.txt", "back\\"])
 assert(try! SkipRule.parse(custom.encoded()) == custom, "a saved rule reads back the same")
-let mine = SkipRules([custom])
-assert(mine.skipsFile(URL(filePath: "/a/Poster.psd")) && mine.skipsFile(URL(filePath: "/a/odd[1]x.txt")) && mine.skipsFile(URL(filePath: "/a/back\\")), "file names match without case, brackets are plain text")
-assert(!mine.skipsFile(URL(filePath: "/a/Poster.psd.zip")) && mine.skipsName(ofFolder: URL(filePath: "/a/U\u{308}bung 1")), "whole names match, however accents are stored")
-for odd in ["*\\", "\\*", "?\\", "*[", "*(", "*'\"%@"] { _ = SkipRules([SkipRule(name: "x", filesNamed: [odd])]).skipsFile(URL(filePath: "/a/b")) } // must not crash
+let mine = SkipRules([custom]), a = URL(filePath: "/a", directoryHint: .isDirectory)
+assert(mine.skipsFile(URL(filePath: "/a/Poster.psd"), under: a) && mine.skipsFile(URL(filePath: "/a/odd[1]x.txt"), under: a) && mine.skipsFile(URL(filePath: "/a/back\\"), under: a), "file names match without case, brackets are plain text")
+assert(!mine.skipsFile(URL(filePath: "/a/Poster.psd.zip"), under: a) && mine.skipsName(ofFolder: URL(filePath: "/a/U\u{308}bung 1"), under: a), "whole names match, however accents are stored")
+for odd in ["*\\", "\\*", "?\\", "*[", "*(", "*'\"%@"] { _ = SkipRules([SkipRule(name: "x", filesNamed: [odd])]).skipsFile(URL(filePath: "/a/b"), under: a) } // must not crash
 
-func matches(_ pattern: String, _ name: String) -> Bool { SkipRules([SkipRule(filesNamed: [pattern])]).skipsFile(URL(filePath: "/a/\(name)")) }
+func matches(_ pattern: String, _ name: String) -> Bool { SkipRules([SkipRule(filesNamed: [pattern])]).skipsFile(URL(filePath: "/a/\(name)"), under: a) }
 assert(matches("*", "a") && matches("a*", "a") && matches("*ab", "aab") && matches("a*b*c", "aXbYbZc") && matches("?.txt", "é.txt"), "wildcards match")
 assert(!matches("a?", "a") && !matches("*.xcodeproj", "xcodeproj") && !matches("a*b", "abc"), "wildcards don't overmatch")
 assert(!matches(String(repeating: "*a", count: 60) + "b", String(repeating: "a", count: 250)), "many wildcards stay fast")
+
+// Paths, as in a .gitignore, start at the watched folder.
+func skips(_ pattern: String, _ path: String) -> Bool { SkipRules([SkipRule(foldersNamed: [pattern])]).skipsFolder(a.appending(path: path), under: a) }
+for (pattern, path) in [("Work/Clients", "Work/Clients"), ("work/clients/", "Work/Clients"), ("/Work", "Work"), ("node_modules/", "x/y/node_modules"), ("Work/*/drafts", "Work/a/drafts"),
+                        ("Work/**/drafts", "Work/drafts"), ("Work/**/drafts", "Work/a/b/drafts"), ("**/b/c*", "a/b/c1"), ("a/**/b/**/c", "a/b/x/b/y/c")] {
+    assert(skips(pattern, path), "\(pattern) matches \(path)")
+}
+for (pattern, path) in [("Work/Clients", "Old/Work/Clients"), ("Work/Clients", "Clients"), ("/Work", "Old/Work"), ("Work/*", "Work"), ("Work/*/drafts", "Work/a/b/drafts"), ("Work/*/drafts", "Work/drafts")] {
+    assert(!skips(pattern, path), "\(pattern) doesn't match \(path)")
+}
+assert(SkipRules([SkipRule(foldersNamed: ["Work/Clients"])]).skipsFolder(URL(filePath: "/b/x"), under: a), "a folder that can't be placed is left alone")
+for bad in ["/", "a//b", "../a", "a/./b", "~/Work", "/Users/me/Work"] {
+    assert((try? SkipRule(name: "x", foldersNamed: [bad]).validate()) == nil, "refused path: \(bad)")
+}
+assert((try? SkipRule(name: "x", filesNamed: ["a/"]).validate()) == nil && (try? SkipRule(name: "x", foldersNamed: ["/a/", "**/b", "c/d/"], filesNamed: ["In/**/*.pdf"]).validate()) != nil, "good paths are accepted")
+for f in ["p/Work/Clients/deep/a.png", "p/Work/b.png", "p/Old/Work/Clients/c.png", "p/In/x/y/d.pdf", "p/In/x/e.png", "p/f.pdf"] { touch(f) }
+let p = root.appending(path: "p", directoryHint: .isDirectory)
+let pathRule = SkipRules([SkipRule(name: "x", foldersNamed: ["Work/Clients"], filesNamed: ["In/**/*.pdf"])])
+let outside = Organizer.organize(p, root: p, deep: true, dryRun: true, rules: pathRule, now: later).moves.map(\.source.lastPathComponent)
+assert(Set(outside) == ["b.png", "c.png", "e.png", "f.pdf"], "paths protect one place only, got \(outside)")
+// Events start below the root, and the AI can answer with a protected place.
+assert(Organizer.organize(p.appending(path: "Work/Clients/deep"), root: p, deep: true, dryRun: true, rules: pathRule, now: later).moves.isEmpty, "nothing under a protected path is sorted")
+assert(Organizer.move([(p.appending(path: "f.pdf"), p.appending(path: "Work/Clients/New"))], root: p, dryRun: true, markFolders: false, rules: pathRule).isEmpty, "nothing moves into a protected path")
+
+// A rule limited to some folders. An unreadable one pauses only the folders it's used in.
+func saved(_ name: String, _ text: String) -> RuleStore.Entry {
+    let file = root.appending(path: name)
+    try! Data(text.utf8).write(to: file)
+    return RuleStore.entry(file, isBuiltIn: false)
+}
+let entries = [saved("psd.json", #"{"version":1,"name":"x","filesNamed":["*.psd"]}"#), saved("bad.json", "nope")]
+func limited(_ path: String, _ limits: [String: Set<String>], off: Set<String> = []) -> SkipRules { RuleStore.rules(for: path, from: entries, off: off, limits: limits) }
+let psd = URL(filePath: "/a/x.psd"), toA: [String: Set<String>] = ["user/psd.json": ["/a"], "user/bad.json": ["/c"]]
+assert(limited("/a", toA).skipsFile(psd, under: a) && !limited("/b", toA).skipsFile(psd, under: a), "a limited rule covers only its folders")
+assert(limited("/c", toA).isPaused && !limited("/a", toA).isPaused && limited("/a", [:]).isPaused && !limited("/a", [:], off: ["user/bad.json"]).isPaused, "only folders using an unreadable rule pause")
+
+// What the AI writes is checked like any other rule.
+let written = try! RuleWriter.parse("Sure!\n```json\n{\"name\":\" Video \",\"foldersNamed\":[\"*.fcpbundle \",\"\"],\"foldersContaining\":[],\"filesNamed\":[\"Raw/**/*.mov\"]}\n```")
+assert(written == SkipRule(name: "Video", foldersNamed: ["*.fcpbundle"], filesNamed: ["Raw/**/*.mov"]), "the AI's rule is read and tidied")
+for bad in ["no", #"{"name":"x","foldersNamed":[],"foldersContaining":[],"filesNamed":[]}"#, #"{"name":"x","foldersNamed":["~/Work"]}"#] {
+    assert((try? RuleWriter.parse(bad)) == nil, "refused reply: \(bad)")
+}
 
 // The incident: projects and bundles stay whole, everything else is still sorted.
 for f in ["w/repo/.git/HEAD", "w/repo/src/a.swift", "w/web/package.json", "w/web/src/deep/b.png", "w/X.playgroundbook/Contents/m.plist", "w/node_modules/c.js",
@@ -141,7 +183,7 @@ assert(!builtIn.protects(w.appending(path: "plain"), under: w) && !builtIn.prote
 let d = w.appending(path: "plain/d.png")
 assert(Organizer.move([(d, w.appending(path: "repo"))], root: w, dryRun: false, markFolders: true, rules: builtIn).isEmpty && !Organizer.isSorted(w.appending(path: "repo")), "nothing moves into a project")
 assert(Organizer.move([(w.appending(path: "repo/src/a.swift"), w.appending(path: "Code"))], root: w, dryRun: true, markFolders: false, rules: builtIn).isEmpty, "nothing moves out of a project")
-assert(Organizer.existingFolders(in: w, style: .ownFolders, rules: builtIn) == ["plain"], "projects aren't offered to the AI")
+assert(Organizer.existingFolders(in: w, root: w, style: .ownFolders, rules: builtIn) == ["plain"], "projects aren't offered to the AI")
 assert(!Organizer.move([(d, w.appending(path: "Images"))], root: w, dryRun: true, markFolders: false, rules: builtIn).isEmpty, "other moves still work")
 assert(Organizer.move([(d, w.appending(path: "Images"))], root: w, dryRun: true, markFolders: false, rules: .paused).isEmpty, "paused moves nothing")
 // The watched folder: a stray package.json is fine, a .git isn't.

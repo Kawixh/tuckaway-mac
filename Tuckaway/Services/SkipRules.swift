@@ -20,13 +20,15 @@ struct SkipRules: Hashable, Sendable {
     }
 
     /// True for a loose file, or a folder treated as one, that must stay where it is.
-    func skipsFile(_ url: URL) -> Bool { isPaused || files.match(url.lastPathComponent) }
+    func skipsFile(_ url: URL, under root: URL) -> Bool { isPaused || files.match(url, under: root) }
 
-    /// True when the folder's own name matches. Enough for links, which are never followed.
-    func skipsName(ofFolder url: URL) -> Bool { isPaused || folders.match(url.lastPathComponent) }
+    /// True when the folder's own name or path matches. Enough for links, which are never followed.
+    func skipsName(ofFolder url: URL, under root: URL) -> Bool { isPaused || folders.match(url, under: root) }
 
-    /// True when the folder's name matches or it contains a marker such as `.git`.
-    func skipsFolder(_ url: URL) -> Bool { skipsName(ofFolder: url) || hasMarker(url, hiddenOnly: Organizer.isSorted(url)) }
+    /// True when the folder's name or path matches or it contains a marker such as `.git`.
+    func skipsFolder(_ url: URL, under root: URL) -> Bool {
+        skipsName(ofFolder: url, under: root) || hasMarker(url, hiddenOnly: Organizer.isSorted(url))
+    }
 
     /// True when the watched folder itself holds a hidden marker. The user chose this folder, so its name and
     /// visible markers don't count: one stray package.json shouldn't stop all of Downloads.
@@ -46,7 +48,7 @@ struct SkipRules: Hashable, Sendable {
             // A link could lead into a protected folder, so nothing goes through one.
             if (try? FileManager.default.destinationOfSymbolicLink(atPath: current.path)) != nil { return true }
             current = current.realFolder // the name as it is on disk: "Code" may really be a project called "code"
-            if part.hasPrefix(".") || skipsFolder(current) { return true }
+            if part.hasPrefix(".") || skipsFolder(current, under: root) { return true }
             if (try? current.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true { return true }
         }
         return false
@@ -60,17 +62,22 @@ struct SkipRules: Hashable, Sendable {
     }
 
     /// Name patterns. `*` is any text and `?` any one character; upper and lower case are the same.
+    /// As in a .gitignore, one with a slash is a path from the watched folder, where `**` is any number of folders.
     private struct Names: Hashable, Sendable {
         private let exact: Set<String>
         private let wildcards: Set<[Character]>
+        private let paths: Set<[[Character]]>
 
         init(_ patterns: [String]) {
-            let all = Set(patterns.map(Self.fold))
+            // A slash only at the end just says it's a folder: "node_modules/" is a name.
+            let folded = patterns.map(Self.fold).map { $0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
+            paths = Set(folded.filter { $0.contains("/") }.map(Self.parts))
+            let all = Set(folded.filter { !$0.contains("/") })
             exact = all.filter { !$0.contains("*") && !$0.contains("?") }
             wildcards = Set(all.subtracting(exact).map(Array.init))
         }
 
-        var isEmpty: Bool { exact.isEmpty && wildcards.isEmpty }
+        var isEmpty: Bool { exact.isEmpty && wildcards.isEmpty && paths.isEmpty }
 
         func match(_ name: String) -> Bool {
             if isEmpty { return false }
@@ -78,16 +85,31 @@ struct SkipRules: Hashable, Sendable {
             return exact.contains(name) || wildcards.contains { Self.matches(Array(name), $0) }
         }
 
-        /// Not NSPredicate's LIKE, which crashes on a stray backslash, or fnmatch, which fails on accents.
-        /// On a mismatch it only retries from the last `*`, so no pattern can make it slow.
+        func match(_ url: URL, under root: URL) -> Bool {
+            if match(url.lastPathComponent) { return true }
+            if paths.isEmpty { return false }
+            guard url.path.hasPrefix(root.path + "/") else { return true } // can't tell where it is, so leave it alone
+            let path = Self.parts(Self.fold(String(url.path.dropFirst(root.path.count))))
+            return paths.contains { Self.glob(path, $0, isStar: { $0 == ["*", "*"] }, matches: Self.matches) }
+        }
+
+        private static func parts(_ path: String) -> [[Character]] { path.split(separator: "/").map(Array.init) }
+
         private static func matches(_ name: [Character], _ pattern: [Character]) -> Bool {
+            glob(name, pattern, isStar: { $0 == "*" }, matches: { $1 == "?" || $0 == $1 })
+        }
+
+        /// Matches letters in a name, or names in a path. A star is any number of them.
+        /// Not NSPredicate's LIKE, which crashes on a stray backslash, or fnmatch, which fails on accents.
+        /// On a mismatch it only retries from the last star, so no pattern can make it slow.
+        private static func glob<Part>(_ name: [Part], _ pattern: [Part], isStar: (Part) -> Bool, matches: (Part, Part) -> Bool) -> Bool {
             var n = 0, p = 0
             var retry: (n: Int, p: Int)?
             while n < name.count {
-                if p < pattern.count, pattern[p] == "*" {
+                if p < pattern.count, isStar(pattern[p]) {
                     p += 1
                     retry = (n, p)
-                } else if p < pattern.count, pattern[p] == "?" || pattern[p] == name[n] {
+                } else if p < pattern.count, matches(name[n], pattern[p]) {
                     n += 1
                     p += 1
                 } else if let last = retry {
@@ -98,7 +120,7 @@ struct SkipRules: Hashable, Sendable {
                     return false
                 }
             }
-            return pattern[p...].allSatisfy { $0 == "*" }
+            return pattern[p...].allSatisfy(isStar)
         }
 
         private static func fold(_ name: String) -> String { name.precomposedStringWithCanonicalMapping.lowercased() }
@@ -133,6 +155,13 @@ enum RuleStore {
         let builtIn = Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: nil) ?? []
         return builtIn.map { entry($0, isBuiltIn: true) }.sorted { $0.name < $1.name }
             + files(in: folder).map { entry($0, isBuiltIn: false) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// The rules for one watched folder: those that are on and not limited to other folders.
+    /// One that can't be read pauses sorting, since ignoring it could unprotect files.
+    static func rules(for path: String, from entries: [Entry], off: Set<String>, limits: [String: Set<String>]) -> SkipRules {
+        let active = entries.filter { !off.contains($0.id) && limits[$0.id]?.contains(path) != false }
+        return SkipRules(active.compactMap(\.rule), isPaused: active.contains { $0.rule == nil })
     }
 
     static func entry(_ file: URL, isBuiltIn: Bool) -> Entry {

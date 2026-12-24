@@ -36,8 +36,8 @@ final class Engine: @unchecked Sendable {
     private var watches: [UUID: Watch] = [:]
     private var ai = AIConfig()
     private var apiKey = ""
-    /// Nothing is sorted until the first `update` brings the real rules.
-    private var rules = SkipRules.paused
+    /// By folder. One without an entry is paused.
+    private var rules: [UUID: SkipRules] = [:]
     /// Files out with the AI right now, so overlapping events don't send them twice.
     private var inFlight = Set<URL>()
     /// Files the AI chose to leave where they are, so they aren't asked about again.
@@ -53,7 +53,7 @@ final class Engine: @unchecked Sendable {
     }
 
     /// Starts watching new folders, stops removed ones and restarts any whose settings changed.
-    func update(folders: [WatchedFolder], ai: AIConfig, apiKey: String, rules: SkipRules) {
+    func update(folders: [WatchedFolder], ai: AIConfig, apiKey: String, rules: [UUID: SkipRules]) {
         Trace.call()
         queue.async {
             if ai != self.ai || apiKey != self.apiKey {
@@ -63,12 +63,12 @@ final class Engine: @unchecked Sendable {
                 self.failures = [:]
                 self.settled = []
             }
-            let paused = self.rules.isPaused && !rules.isPaused ? Array(self.watches.values) : []
-            if rules != self.rules {
-                // Applies from the next change or Organize Now, so turning a rule off doesn't set off a big sort by itself.
-                self.rules = rules
-                self.settled = []
-            }
+            let old = self.rules
+            // Applies from the next change or Organize Now, so turning a rule off doesn't set off a big sort by itself.
+            self.rules = rules
+            let changed = self.watches.values.filter { rules[$0.folder.id] != old[$0.folder.id] }
+            for watch in changed { self.forgetSettled(in: watch) }
+            let paused = changed.filter { old[$0.folder.id]?.isPaused == true && !self.rules(for: $0).isPaused }
             self.apply(folders)
             // Catch up on files that arrived while an unreadable rule paused sorting.
             for watch in paused where watch.stream != nil { self.run(watch.root, deep: watch.deep, watch: watch) }
@@ -90,13 +90,20 @@ final class Engine: @unchecked Sendable {
         for (id, watch) in watches where wanted[id] != watch.folder {
             watch.stop()
             watches[id] = nil
-            settled = settled.filter { !$0.path.hasPrefix(watch.root.path + "/") } // new settings may place them differently
+            forgetSettled(in: watch)
         }
         for folder in folders where watches[folder.id] == nil {
             guard let watch = start(folder) else { continue }
             watches[folder.id] = watch
             run(watch.root, deep: watch.deep, watch: watch) // catch up on files that arrived while not watching
         }
+    }
+
+    private func rules(for watch: Watch) -> SkipRules { rules[watch.folder.id] ?? .paused }
+
+    /// New settings or rules may place these files differently.
+    private func forgetSettled(in watch: Watch) {
+        settled = settled.filter { !$0.path.hasPrefix(watch.root.path + "/") }
     }
 
     private func start(_ folder: WatchedFolder) -> Watch? {
@@ -186,6 +193,7 @@ final class Engine: @unchecked Sendable {
         let done = Trace.begin("deep \(deep)")
         var moved = 0
         defer { done("moved \(moved)") }
+        let rules = rules(for: watch)
         guard !rules.protects(dir, under: watch.root) else { return }
         if ai.isOn, let sort = watch.folder.aiSort { return runAI(dir, deep: deep, watch: watch, sort: sort) }
         let result = Organizer.organize(dir, root: watch.root, deep: deep, waitsForFolder: isPatient(dir, watch: watch), dryRun: false, rules: rules)
@@ -197,6 +205,7 @@ final class Engine: @unchecked Sendable {
 
     /// Finds loose files, asks the AI where they go (one request per folder they sit in), then moves them.
     private func runAI(_ dir: URL, deep: Bool, watch: Watch, sort: WatchedFolder.AISort) {
+        let rules = rules(for: watch)
         let found = Organizer.candidates(
             in: dir, root: watch.root, deep: deep, includeTypeFolders: true, waitsForFolder: isPatient(dir, watch: watch), rules: rules
         )
@@ -212,7 +221,7 @@ final class Engine: @unchecked Sendable {
 
         Trace.call("\(found.files.count) found, \(groups.count) groups to ask about")
         for (base, files) in groups {
-            let existing = Organizer.existingFolders(in: base, style: sort.style, rules: rules)
+            let existing = Organizer.existingFolders(in: base, root: watch.root, style: sort.style, rules: rules)
             let urls = Set(files.map(\.url))
             inFlight.formUnion(urls)
             let (config, key) = (ai, apiKey)
@@ -234,6 +243,7 @@ final class Engine: @unchecked Sendable {
         inFlight.subtract(urls)
         Trace.call("\(urls.count) files")
         guard watch.stream != nil, ai.isOn, watch.folder.aiSort == sort else { return } // stopped or settings changed while waiting
+        let rules = rules(for: watch)
         switch result {
         case .success(let placements):
             failures[base] = nil
