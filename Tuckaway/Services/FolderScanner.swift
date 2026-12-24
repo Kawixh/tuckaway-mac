@@ -27,13 +27,17 @@ enum FolderScanner {
         return scan(url, progress: progress)
     }
 
-    /// `progress` gets the running tally a few times a second.
-    static func scan(_ root: URL, progress: (FolderStats) -> Void = { _ in }) -> FolderStats {
+    /// `progress` gets the running tally a few times a second. Nil when the folder can't be read.
+    static func scan(_ root: URL, progress: (FolderStats) -> Void = { _ in }) -> FolderStats? {
+        // The enumerator treats a blocked folder as empty; listing it fails, e.g. when macOS privacy settings deny access.
+        do { _ = try FileManager.default.contentsOfDirectory(atPath: root.path) } catch {
+            return nil
+        }
         var stats = FolderStats()
         let clock = ContinuousClock()
         var lastReport = clock.now
         guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: .skipsHiddenFiles) else {
-            return stats
+            return nil
         }
         for case let item as URL in walk {
             if Task.isCancelled { return stats } // the page was closed or another folder picked

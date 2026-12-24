@@ -24,11 +24,14 @@ enum Preview {
         var stale = false
         let url = try URL(resolvingBookmarkData: folder.bookmark, options: .withSecurityScope, bookmarkDataIsStale: &stale)
         guard url.startAccessingSecurityScopedResource() else {
-            throw OpenRouter.Failure(message: "Tuckaway can't read this folder. Remove it and add it again.")
+            throw OpenRouter.Failure(message: WatchedFolder.unreadableMessage)
         }
         defer { url.stopAccessingSecurityScopedResource() }
 
         await stage(.reading)
+        guard (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil else {
+            throw OpenRouter.Failure(message: WatchedFolder.unreadableMessage)
+        }
         // Every file counts as settled here: a preview should show files that are still arriving too.
         let usedAI = ai.isOn && folder.aiSort != nil
         let files = await Task.detached(priority: .userInitiated) {

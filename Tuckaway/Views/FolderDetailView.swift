@@ -32,7 +32,7 @@ struct FolderDetailView: View {
 
             Section {
                 if scanFailed {
-                    Text("Tuckaway can't read this folder. Remove it and add it again.")
+                    Text(WatchedFolder.unreadableMessage)
                         .foregroundStyle(.secondary)
                 } else {
                     stat("Size", stats.map { $0.bytes.formatted(.byteCount(style: .file)) })

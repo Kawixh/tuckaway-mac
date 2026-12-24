@@ -36,10 +36,14 @@ print("Organizer checks passed")
 
 // Scanner counts every file and folder below the root.
 try! Data(count: 5000).write(to: root.appending(path: "Images/big.png"))
-let stats = FolderScanner.scan(root)
+let stats = FolderScanner.scan(root)!
 assert(stats.files == 12 && stats.folders == 10, "scanner counts files and folders, got \(stats.files) files, \(stats.folders) folders")
 assert(stats.categories[.images]?.files == 4 && stats.categories[.images]!.bytes >= 5000, "scanner tallies categories")
 assert(stats.categories[.other]?.files == 2, "partial downloads count as other")
+let locked = root.appending(path: "locked")
+try! fm.createDirectory(at: locked, withIntermediateDirectories: false, attributes: [.posixPermissions: 0])
+assert(FolderScanner.scan(locked) == nil, "an unreadable folder is an error, not an empty one")
+try! fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
 print("Scanner checks passed")
 
 

@@ -27,6 +27,8 @@ struct WatchedFolder: Codable, Hashable, Identifiable, Sendable {
         var readsContents = false
     }
 
+    static let unreadableMessage = "Tuckaway can't read this folder. Allow it in System Settings → Privacy & Security → Files & Folders, then reopen Tuckaway. If that doesn't help, remove the folder and add it again."
+
     var name: String { URL(filePath: path).lastPathComponent }
 }
 
