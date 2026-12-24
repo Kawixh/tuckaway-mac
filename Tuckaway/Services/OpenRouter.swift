@@ -75,7 +75,7 @@ enum OpenRouter {
         var errorDescription: String? { message }
     }
 
-    private static let base = URL(string: "https://openrouter.ai/api/v1")!
+    static let base = URL(string: "https://openrouter.ai/api/v1")!
 
     private static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
@@ -161,12 +161,12 @@ enum OpenRouter {
         let error: Detail
     }
 
-    private static func send<T: Decodable>(_ request: URLRequest, as type: T.Type) async throws -> T {
+    static func send<T: Decodable>(_ request: URLRequest, as type: T.Type) async throws -> T {
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             switch status {
-            case 401: throw Failure(message: "OpenRouter didn't accept the API key.")
+            case 401: throw Failure(message: "OpenRouter didn't accept the API key. Remove it in Settings → General and sign in again.")
             case 402: throw Failure(message: "Your OpenRouter account is out of credits.")
             default:
                 let detail = (try? decoder.decode(ErrorBody.self, from: data))?.error.message ?? "HTTP \(status)"

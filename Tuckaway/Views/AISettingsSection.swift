@@ -5,6 +5,8 @@ struct AISettingsSection: View {
     @Bindable var model: AppModel
     @State private var isPickingModel = false
     @State private var endpoints: [OpenRouter.Endpoint]?
+    @State private var signIn: Task<Void, Never>?
+    @State private var signInError: String?
 
     var body: some View {
         Section {
@@ -34,7 +36,7 @@ struct AISettingsSection: View {
         case .apple:
             LabeledContent("Status", value: AISorter.appleStatus ?? "Ready")
         case .openRouter:
-            SecureField("API key", text: $model.openRouterKey, prompt: Text("sk-or-…"))
+            keyRows
             LabeledContent {
                 Button(model.ai.model == nil ? "Choose…" : "Change…") { isPickingModel = true }
             } label: {
@@ -63,6 +65,46 @@ struct AISettingsSection: View {
                         ForEach(efforts, id: \.self) { Text(effortName($0)).tag(Optional($0)) }
                     }
                 }
+            }
+        }
+    }
+
+    /// Sign in only while there's no key: OpenRouter makes a new key on every sign-in.
+    @ViewBuilder private var keyRows: some View {
+        if model.openRouterKey.isEmpty {
+            LabeledContent("Account") {
+                if let signIn {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Button("Cancel") { signIn.cancel() }
+                    }
+                } else {
+                    Button("Sign In with OpenRouter…") { startSignIn() }
+                }
+            }
+            SecureField("Or paste a key", text: $model.openRouterKey, prompt: Text("sk-or-…"))
+            if let signInError {
+                Text(signInError).foregroundStyle(.red)
+            }
+        } else {
+            LabeledContent {
+                Button("Remove Key") { model.openRouterKey = "" }
+            } label: {
+                Text("API key")
+                Text("Saved in your keychain. Removing it here doesn't delete it on OpenRouter.")
+            }
+        }
+    }
+
+    private func startSignIn() {
+        signInError = nil
+        signIn = Task {
+            defer { signIn = nil }
+            do {
+                model.openRouterKey = try await OpenRouter.signIn()
+            } catch is CancellationError {
+            } catch {
+                signInError = error.localizedDescription
             }
         }
     }
