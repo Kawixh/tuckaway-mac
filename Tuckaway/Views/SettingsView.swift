@@ -4,10 +4,12 @@ struct SettingsView: View {
     enum Pane: Hashable {
         case general
         case skipRules
+        case about
         case folder(UUID)
     }
 
     @Bindable var model: AppModel
+    let updater: Updater
     @State private var selection: Pane? = .general
     @State private var isPickingFolder = false
     /// A picked folder waiting in the preview sheet; it's only added once confirmed.
@@ -19,6 +21,7 @@ struct SettingsView: View {
             List(selection: $selection) {
                 Label("General", systemImage: "gearshape").tag(Pane.general)
                 Label("Skip Rules", systemImage: "hand.raised").tag(Pane.skipRules)
+                Label("About", systemImage: "info.circle").tag(Pane.about)
 
                 Section("Folders") {
                     ForEach(model.folders) { folder in
@@ -48,6 +51,8 @@ struct SettingsView: View {
                     .id(folder.id)
             } else if selection == .skipRules {
                 SkipRulesView(model: model)
+            } else if selection == .about {
+                AboutView(updater: updater)
             } else {
                 GeneralSettingsView(model: model)
             }

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Updates, handled by Sparkle. Xcode adds the rest of the keys from the build settings. -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/Kawixh/tuckaway-mac/releases/latest/download/appcast.xml</string>
+	<!-- The private half is in the login keychain that ran `generate_keys --account tuckaway`. Losing it ends updates for installed copies. -->
+	<key>SUPublicEDKey</key>
+	<string>MpU4zItBhq+gqP/jMaufj5+ITo82gTydsJswAiEDYZY=</string>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+</dict>
+</plist>

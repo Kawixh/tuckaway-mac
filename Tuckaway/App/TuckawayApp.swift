@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct TuckawayApp: App {
     @State private var model = AppModel()
+    @State private var updater = Updater()
 
     var body: some Scene {
         MenuBarExtra("Tuckaway", systemImage: "tray.full") {
@@ -11,7 +12,7 @@ struct TuckawayApp: App {
         }
 
         Settings {
-            SettingsView(model: model)
+            SettingsView(model: model, updater: updater)
         }
         .windowResizability(.contentMinSize)
     }
