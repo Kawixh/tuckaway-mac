@@ -92,6 +92,11 @@ assert(verdicts[48] == .log(skipped: 0) && verdicts[49] == .loop && verdicts[50.
 assert(repeats.hit("b", at: t0) == .log(skipped: 0), "other keys are unaffected")
 assert(repeats.hit("a", at: t0 + 6) == .log(skipped: 10), "reports skipped repeats in the next window")
 assert(repeats.hit("a", at: t0 + 12) == .log(skipped: 0), "slow repeats aren't a loop")
+// Registered defaults are never saved to disk.
+UserDefaults.standard.register(defaults: [Trace.Keys.level: Trace.Level.warnings.rawValue])
+assert(Trace.logs(.errors) && Trace.logs(.warnings) && !Trace.logs(.info) && !Trace.logs(.debug), "a level includes only the more serious ones")
+UserDefaults.standard.register(defaults: [Trace.Keys.isOn: false])
+assert(!Trace.logs(.errors), "nothing is logged when logs are off")
 print("Trace checks passed")
 
 // Skip rules: every file in Tuckaway/Rules must be valid.

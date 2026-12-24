@@ -4,6 +4,7 @@ struct SettingsView: View {
     enum Pane: Hashable {
         case general
         case skipRules
+        case developer
         case about
         case folder(UUID)
     }
@@ -21,6 +22,7 @@ struct SettingsView: View {
             List(selection: $selection) {
                 Label("General", systemImage: "gearshape").tag(Pane.general)
                 Label("Skip Rules", systemImage: "hand.raised").tag(Pane.skipRules)
+                Label("Developer", systemImage: "hammer").tag(Pane.developer)
                 Label("About", systemImage: "info.circle").tag(Pane.about)
 
                 Section("Folders") {
@@ -51,6 +53,8 @@ struct SettingsView: View {
                     .id(folder.id)
             } else if selection == .skipRules {
                 SkipRulesView(model: model)
+            } else if selection == .developer {
+                DeveloperView()
             } else if selection == .about {
                 AboutView(updater: updater)
             } else {

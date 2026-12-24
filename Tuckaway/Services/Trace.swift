@@ -10,6 +10,23 @@ enum Trace {
     static let file = URL.libraryDirectory.appending(path: "Logs/Tuckaway.log")
     private static let sizeLimit = 5_000_000
 
+    /// How much to log. Each level includes the ones before it.
+    enum Level: Int, CaseIterable {
+        case errors, warnings, info, debug
+    }
+
+    /// Settings → Developer writes these; they are read for every line, so changes apply at once.
+    enum Keys {
+        static let isOn = "logsEnabled"
+        static let level = "logLevel"
+    }
+
+    static func logs(_ level: Level) -> Bool {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: Keys.isOn) as? Bool ?? true else { return false }
+        return level.rawValue <= defaults.object(forKey: Keys.level) as? Int ?? Level.debug.rawValue
+    }
+
     private struct State {
         var handle: FileHandle?
         var size = 0
@@ -43,15 +60,15 @@ enum Trace {
         }
         // Swift crashes don't come through here; macOS saves those in Console → Crash Reports.
         NSSetUncaughtExceptionHandler { exception in
-            Trace.write("CRASH", exception.name.rawValue, stack: exception.callStackSymbols)
+            Trace.write("CRASH", .errors, exception.name.rawValue, stack: exception.callStackSymbols)
         }
         let info = Bundle.main.infoDictionary
-        write("START", "Tuckaway \(info?["CFBundleShortVersionString"] ?? "?"), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        write("START", .info, "Tuckaway \(info?["CFBundleShortVersionString"] ?? "?"), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
     }
 
     /// Logs that a function ran.
     static func call(_ detail: @autoclosure () -> String = "", function: StaticString = #function, file: StaticString = #fileID) {
-        _ = record("CALL", key: name(function, file), detail: detail())
+        _ = record("CALL", .debug, key: name(function, file), detail: detail())
     }
 
     /// Logs the start of work and returns a closure that logs its end and duration. A BEGIN with no END is still running or stuck.
@@ -59,7 +76,7 @@ enum Trace {
         _ detail: @autoclosure () -> String = "", function: StaticString = #function, file: StaticString = #fileID
     ) -> @Sendable (String) -> Void {
         let key = name(function, file)
-        let logged = record("BEGIN", key: key, detail: detail(), running: 1)
+        let logged = record("BEGIN", .info, key: key, detail: detail(), running: 1)
         let started = ContinuousClock.now
         return { result in
             let took = ContinuousClock.now - started
@@ -67,21 +84,21 @@ enum Trace {
                 $0.usage[key]?.finish(took)
                 $0.usageChanged = true
             }
-            if logged { write("END", "\(key) \(result) took \(ms(took))") }
+            if logged { write("END", .info, "\(key) \(result) took \(ms(took))") }
         }
     }
 
     /// Call first in a view's body. What changed goes to the system log (subsystem com.apple.SwiftUI), the only place SwiftUI reports it.
     @MainActor static func render<V: View>(_ view: V.Type) {
-        V._logChanges()
-        _ = record("RENDER", key: "\(view)", detail: "")
+        if logs(.debug) { V._logChanges() }
+        _ = record("RENDER", .debug, key: "\(view)", detail: "")
     }
 
     /// Logs a failure with the stack that reported it.
     static func error(_ message: String, _ error: (any Error)? = nil) {
         // System error text often contains file names, so only its domain and code are kept.
         let reason = error.map { ($0 as? OpenRouter.Failure)?.message ?? "\(($0 as NSError).domain) \(($0 as NSError).code)" }
-        _ = record("ERROR", key: message, detail: reason ?? "", stack: Thread.callStackSymbols)
+        _ = record("ERROR", .errors, key: message, detail: reason ?? "", stack: Thread.callStackSymbols)
     }
 
     /// Writes how often everything ran since launch, how long it took and what is still running.
@@ -98,7 +115,7 @@ enum Trace {
             if use.running > 0 { row += ", \(use.running) STILL RUNNING" }
             return row
         }
-        write("SUMMARY", "since launch, slowest first", stack: rows)
+        write("SUMMARY", .info, "since launch, slowest first", stack: rows)
     }
 
     // MARK: - Writing
@@ -112,7 +129,11 @@ enum Trace {
     }
 
     /// False when the line was dropped because the same thing is repeating too fast.
-    private static func record(_ kind: String, key: String, detail: @autoclosure () -> String, running: Int = 0, stack: [String] = []) -> Bool {
+    private static func record(
+        _ kind: String, _ level: Level, key: String, detail: @autoclosure () -> String, running: Int = 0, stack: [String] = []
+    ) -> Bool {
+        // A loop is worth a warning, and a repeating error must still show when only errors are logged.
+        let loopLevel = level == .errors ? level : .warnings
         let verdict = state.withLock { state in
             state.usage[key, default: Usage()].count += 1
             state.usage[key, default: Usage()].running += running
@@ -121,18 +142,19 @@ enum Trace {
         }
         switch verdict {
         case .log(let skipped):
-            if skipped > 0 { write("LOOP", "\(key) repeated \(skipped) more times, not logged") }
-            write(kind, "\(key) \(detail())", stack: stack)
+            if skipped > 0 { write("LOOP", loopLevel, "\(key) repeated \(skipped) more times, not logged") }
+            write(kind, level, "\(key) \(detail())", stack: stack)
             return true
         case .loop:
-            write("LOOP", "\(kind) \(key) ran \(RepeatCounter.limit) times within \(Int(RepeatCounter.window))s", stack: Thread.callStackSymbols)
+            write("LOOP", loopLevel, "\(kind) \(key) ran \(RepeatCounter.limit) times within \(Int(RepeatCounter.window))s", stack: Thread.callStackSymbols)
             return false
         case .skip:
             return false
         }
     }
 
-    private static func write(_ kind: String, _ text: String, stack: [String] = []) {
+    private static func write(_ kind: String, _ level: Level, _ text: String, stack: [String] = []) {
+        guard logs(level) else { return }
         let time = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .current))
         let lines = ["\(time) \(Thread.isMainThread ? "main" : "bg  ") \(kind) \(text)"] + stack.map { "    \($0)" }
         let data = Data((lines.joined(separator: "\n") + "\n").utf8)
