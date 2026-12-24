@@ -25,6 +25,12 @@ struct MenuContent: View {
             // A menu bar app is never frontmost, so bring it forward or the window opens behind others.
             NSApp.activate()
             openSettings()
+            // openSettings() leaves an already open window where it is, so raise it once any new window exists.
+            DispatchQueue.main.async {
+                let window = NSApp.windows.first { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" }
+                window?.makeKeyAndOrderFront(nil)
+                window?.orderFrontRegardless() // works even if macOS declines the activation
+            }
         }
         .keyboardShortcut(",")
 
