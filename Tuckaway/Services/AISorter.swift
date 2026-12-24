@@ -19,14 +19,27 @@ enum AISorter {
         for start in stride(from: 0, to: files.count, by: size) {
             try Task.checkCancellation()
             let batch = Array(files[start..<min(start + size, files.count)])
-            let prompt = prompt(for: batch, existing: existing, readsContents: sort.readsContents)
-            let picks = try await ask(prompt, names: batch.map(\.url.lastPathComponent), style: sort.style, config: config, apiKey: apiKey)
+            let names = batch.map(\.url.lastPathComponent)
+            let picks: [Int: String]
+            do {
+                let prompt = prompt(for: batch, existing: existing, readsContents: sort.readsContents)
+                picks = try await ask(prompt, names: names, style: sort.style, config: config, apiKey: apiKey)
+            } catch where sort.readsContents && isGuardrailViolation(error) {
+                // Text inside a file tripped Apple's safety filter; the file names alone usually pass.
+                let prompt = prompt(for: batch, existing: existing, readsContents: false)
+                picks = try await ask(prompt, names: names, style: sort.style, config: config, apiKey: apiKey)
+            }
             for (index, file) in batch.enumerated() {
                 let path = folder(for: file.category, pick: picks[index], style: sort.style)
                 placements.append((file.url, file.base.appending(path: path, directoryHint: .isDirectory)))
             }
         }
         return placements
+    }
+
+    private static func isGuardrailViolation(_ error: any Error) -> Bool {
+        guard #available(macOS 26, *), case .guardrailViolation = error as? LanguageModelSession.GenerationError else { return false }
+        return true
     }
 
     /// Nil when Apple's model is ready, otherwise why it isn't.
@@ -138,7 +151,9 @@ enum AISorter {
             let instructions = instructions(for: style)
             let answers = try await withTimeout(appleTimeout) {
                 let session = LanguageModelSession(instructions: instructions)
-                return try await session.respond(to: prompt, generating: ApplePlan.self).content.files.map { ($0.file, $0.folder) }
+                // Caps a rambling answer (the files array can repeat forever) so it can't keep the model busy until the timeout.
+                let options = GenerationOptions(maximumResponseTokens: 2000)
+                return try await session.respond(to: prompt, generating: ApplePlan.self, options: options).content.files.map { ($0.file, $0.folder) }
             }
             picks = match(answers, to: names)
         case .openRouter:
