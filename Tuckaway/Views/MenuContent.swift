@@ -35,11 +35,6 @@ struct MenuContent: View {
         }
         .keyboardShortcut(",")
 
-        Button("Show Logs in Finder") {
-            Trace.writeSummary()
-            NSWorkspace.shared.activateFileViewerSelecting([Trace.file])
-        }
-
         Button("Quit Tuckaway") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
