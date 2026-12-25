@@ -6,7 +6,7 @@
 
 **Your Mac's messy folders, sorted for you.**
 
-[Download for Mac](https://github.com/Kawixh/tuckaway-mac/releases/latest) · [How to install](#install-it) · [Questions](#questions)
+[Download for Mac](https://github.com/Kawixh/tuckaway-mac/releases/latest) · [How to install](#install-it) · [Questions](#questions) · [What's new](CHANGELOG.md)
 
 </div>
 
@@ -47,15 +47,19 @@ You need macOS 15 or later.
 2. Open it and drag Tuckaway into **Applications**.
 3. Open Tuckaway. If your Mac asks whether to open an app from the internet, click **Open**.
 
-After that, Tuckaway updates itself. You can turn that off in **Settings → About**.
+After that, Tuckaway updates itself. You can turn that off in **Settings → General**.
 
 ## Set it up
 
 1. Click the tray icon in your menu bar and choose **Settings…**
-2. Click **+** at the bottom left and pick a folder. Downloads is a good first one.
+2. Open **Folders**, click **Add Folder…** and pick one. Downloads is a good first one.
 3. Look over the preview, then click **Add Folder**.
 
-Start with **Top level only**. It sorts the loose files and leaves the folders inside alone. **Include subfolders** goes into every folder inside too, so read that preview carefully before you say yes.
+<table><tr><td>
+<img src="docs/settings.png" width="600" alt="Tuckaway's settings, open on Folders, with Downloads, Desktop and Projects in the list.">
+</td></tr></table>
+
+Start with **Top Level Only**. It sorts the loose files and leaves the folders inside alone. **Include Subfolders** goes into every folder inside too, so read that preview carefully before you say yes.
 
 ## Tell it what to leave alone
 
@@ -98,7 +102,7 @@ AI gets things wrong sometimes. The preview is there for that.
 - There's no Tuckaway account, no ads and no tracking.
 - Without AI, nothing about your files leaves your Mac.
 - Tuckaway goes online to check for updates, and to talk to OpenRouter if you use it.
-- It keeps a small log on your Mac to help fix problems. The log leaves out file names and what's in your files. You can turn it off in **Settings → Developer**.
+- It keeps a small log on your Mac to help fix problems. The log leaves out file names and what's in your files. You can turn it off in **Settings → General**.
 
 ## Questions
 
@@ -109,10 +113,10 @@ No. It moves files, and it never replaces one with another. If two files have th
 Not yet. **Recently Moved** in the menu shows the last 10 files, and clicking one shows you where it is. If a folder really matters to you, back it up before you add it.
 
 **Does it start when I turn on my Mac?**
-Not by itself. Add Tuckaway in **System Settings → General → Login Items** and it will.
+Not by itself. Turn on **Open at Login** in **Settings → General** and it will.
 
 **How do I stop it?**
-Open the folder in Settings and click **Stop Watching**. Your files stay where they are. To stop everything, choose **Quit Tuckaway** from the menu.
+Go to **Settings → Folders**, click the folder and choose **Stop Watching**. Your files stay where they are. To stop everything, choose **Quit Tuckaway** from the menu.
 
 **It moved something it shouldn't have.**
 Sorry about that. Add a skip rule for it first, then move it back. The other way round, Tuckaway would just move it again. If you think it's a bug, [tell us about it](https://github.com/Kawixh/tuckaway-mac/issues).

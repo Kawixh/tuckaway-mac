@@ -54,9 +54,9 @@ A name with a slash is a path, as in a `.gitignore`. It starts at the folder you
 ## Use a rule
 
 In Settings → Skip Rules, choose **New Rule…** to make one or **Import…** to add a file. To share yours, choose
-**Show in Finder** from its menu and send the file.
+**Show in Finder** on its ⓘ page and send the file.
 
-A rule covers every folder you watch. To limit it, choose the folders under **Use In** in its menu. That choice stays on your
+A rule covers every folder you watch. To limit it, choose the folders under **Use In** on its ⓘ page. That choice stays on your
 Mac and isn't part of the file.
 
 If you sort with OpenRouter, you can also describe what to leave alone in **New Rule…** and let AI fill in the names. Only your
