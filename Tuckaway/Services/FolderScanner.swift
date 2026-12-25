@@ -18,7 +18,7 @@ enum FolderScanner {
     private static let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .totalFileAllocatedSizeKey]
 
     /// Resolves the folder's bookmark so the sandbox allows the walk.
-    static func stats(for folder: WatchedFolder, progress: (FolderStats) -> Void = { _ in }) -> FolderStats? {
+    static func stats(for folder: WatchedFolder) -> FolderStats? {
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: folder.bookmark, options: .withSecurityScope, bookmarkDataIsStale: &stale),
               url.startAccessingSecurityScopedResource()
@@ -27,11 +27,11 @@ enum FolderScanner {
             return nil
         }
         defer { url.stopAccessingSecurityScopedResource() }
-        return scan(url, progress: progress)
+        return scan(url)
     }
 
-    /// `progress` gets the running tally a few times a second. Nil when the folder can't be read.
-    static func scan(_ root: URL, progress: (FolderStats) -> Void = { _ in }) -> FolderStats? {
+    /// Nil when the folder can't be read.
+    static func scan(_ root: URL) -> FolderStats? {
         // The enumerator treats a blocked folder as empty; listing it fails, e.g. when macOS privacy settings deny access.
         do { _ = try FileManager.default.contentsOfDirectory(atPath: root.path) } catch {
             Trace.error("Folder can't be read", error)
@@ -40,17 +40,11 @@ enum FolderScanner {
         var stats = FolderStats()
         let done = Trace.begin()
         defer { done("\(stats.files) files, \(stats.folders) folders\(Task.isCancelled ? ", cancelled" : "")") }
-        let clock = ContinuousClock()
-        var lastReport = clock.now
         guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: .skipsHiddenFiles) else {
             return nil
         }
         for case let item as URL in walk {
             if Task.isCancelled { return stats } // the page was closed or another folder picked
-            if clock.now - lastReport > .milliseconds(250) {
-                progress(stats)
-                lastReport = clock.now
-            }
             let values = try? item.resourceValues(forKeys: Set(keys))
             let isPackage = values?.isPackage == true
             if values?.isDirectory == true, !isPackage {

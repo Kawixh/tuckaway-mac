@@ -10,10 +10,6 @@ struct FolderDetailView: View {
     /// Settings waiting in the preview sheet; they only replace `folder` once applied.
     @State private var draft: WatchedFolder?
 
-    @State private var stats: FolderStats?
-    /// False while `stats` holds a running tally from the first count.
-    @State private var isComplete = false
-    @State private var isScanning = false
     @State private var scanFailed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -44,9 +40,10 @@ struct FolderDetailView: View {
                 HStack {
                     Text("Contents")
                     Spacer()
-                    if isScanning {
+                    // Only on the first count; a recount swaps the numbers quietly.
+                    if stats == nil, !scanFailed {
                         ProgressView().controlSize(.mini)
-                        Text(isComplete ? "Updating…" : "Counting…")
+                        Text("Counting…")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -57,7 +54,7 @@ struct FolderDetailView: View {
             if !scanFailed {
                 Section("Categories") {
                     if let stats, stats.categories.isEmpty {
-                        Text(isComplete ? "No files yet" : "Looking for files…").foregroundStyle(.secondary)
+                        Text("No files yet").foregroundStyle(.secondary)
                     } else if stats == nil {
                         Text("Looking for files…").foregroundStyle(.secondary)
                     }
@@ -86,7 +83,7 @@ struct FolderDetailView: View {
         .sheet(item: $draft) { proposed in
             PreviewSheet(model: model, draft: proposed, isNew: false) { folder = $0 }
         }
-        // Categories slide into their new order as the tally grows, instead of jumping.
+        // Categories slide into their new order after a recount, instead of jumping.
         .animation(reduceMotion ? nil : .snappy, value: categories.map(\.key))
         .navigationTitle(folder.name)
         .task(id: refreshKey) { await scan() }
@@ -154,6 +151,8 @@ struct FolderDetailView: View {
         return "\(depth) \(route) Changes show a preview before they apply."
     }
 
+    private var stats: FolderStats? { model.folderStats[folder.id] }
+
     /// Biggest first.
     private var categories: [(key: Category, value: FolderStats.Tally)] {
         stats?.categories.sorted { $0.value.bytes > $1.value.bytes } ?? []
@@ -162,23 +161,12 @@ struct FolderDetailView: View {
     private func scan() async {
         Trace.call()
         let folder = folder
-        let (tallies, sink) = AsyncStream.makeStream(of: FolderStats.self, bufferingPolicy: .bufferingNewest(1))
         // Detached so the walk stays off the main thread; cancelled by hand since detached tasks don't inherit it.
-        let work = Task.detached(priority: .utility) {
-            defer { sink.finish() }
-            return FolderScanner.stats(for: folder) { sink.yield($0) }
-        }
-        isScanning = true
-        defer { isScanning = false }
-        let result = await withTaskCancellationHandler {
-            // Live tallies only on the first count; a recount keeps the last full numbers until it finishes.
-            for await tally in tallies where !isComplete { stats = tally }
-            return await work.value
-        } onCancel: { work.cancel() }
+        let work = Task.detached(priority: .utility) { FolderScanner.stats(for: folder) }
+        let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         guard !Task.isCancelled else { return }
         scanFailed = result == nil
-        stats = result
-        isComplete = true
+        model.folderStats[folder.id] = result
     }
 
     private func stat(_ title: String, _ value: String?) -> some View {

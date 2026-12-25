@@ -44,6 +44,10 @@ final class AppModel {
     private(set) var activity: [Activity] = []
     private static let activityLimit = 50
 
+    /// The last full count per folder and provider list per OpenRouter model, so reopening a page doesn't start blank.
+    var folderStats: [UUID: FolderStats] = [:]
+    var endpoints: [String: [OpenRouter.Endpoint]] = [:]
+
     @ObservationIgnored private let engine = Engine()
 
     private enum Keys {
@@ -101,6 +105,7 @@ final class AppModel {
     func remove(_ folder: WatchedFolder) {
         Trace.call()
         folders.removeAll { $0.id == folder.id }
+        folderStats[folder.id] = nil
     }
 
     func reveal(_ item: Activity) {

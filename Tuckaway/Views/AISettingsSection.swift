@@ -4,7 +4,6 @@ import SwiftUI
 struct AISettingsSection: View {
     @Bindable var model: AppModel
     @State private var isPickingModel = false
-    @State private var endpoints: [OpenRouter.Endpoint]?
     @State private var signIn: Task<Void, Never>?
     @State private var signInError: String?
 
@@ -51,9 +50,10 @@ struct AISettingsSection: View {
             if let chosen = model.ai.model {
                 providerPicker
                     .task(id: chosen.id) {
-                        endpoints = nil
-                        let loaded = (try? await OpenRouter.endpoints(for: chosen.id)) ?? []
-                        endpoints = loaded
+                        let fetched = try? await OpenRouter.endpoints(for: chosen.id)
+                        guard !Task.isCancelled else { return }
+                        let loaded = fetched ?? model.endpoints[chosen.id] ?? []
+                        model.endpoints[chosen.id] = loaded
                         // A provider picked through search is a bare slug ("deepinfra"); use its listed tag ("deepinfra/turbo").
                         if let saved = model.ai.endpoint, !loaded.contains(where: { $0.tag == saved }),
                            let match = loaded.first(where: { $0.tag.hasPrefix(saved + "/") }) {
@@ -110,6 +110,9 @@ struct AISettingsSection: View {
             }
         }
     }
+
+    /// Nil until the chosen model's list first loads.
+    private var endpoints: [OpenRouter.Endpoint]? { model.ai.model.flatMap { model.endpoints[$0.id] } }
 
     private var providerPicker: some View {
         Picker(selection: $model.ai.endpoint) {
