@@ -45,7 +45,7 @@ extension OpenRouter {
 ///
 /// Every stored var is touched only on `queue`, which makes the unchecked `Sendable` safe.
 private final class CallbackServer: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.kawish.Tuckaway.signin")
+    private let queue = DispatchQueue(label: "Tuckaway.signin")
     private let listener: NWListener
     private let state: String
     private var continuation: CheckedContinuation<String, any Error>?

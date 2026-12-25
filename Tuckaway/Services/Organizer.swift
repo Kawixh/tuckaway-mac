@@ -35,7 +35,7 @@ enum Organizer {
     /// Extended attribute on folders Tuckaway files things into, so they are never sorted again.
     private static let sortedMark = "com.kawish.Tuckaway.sorted"
     private static let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .attributeModificationDateKey]
-    private static let log = Logger(subsystem: "com.kawish.Tuckaway", category: "organizer")
+    private static let log = Logger(subsystem: "Tuckaway", category: "organizer")
 
     /// Moves each loose file in `dir` into its category folder. A dry run only reports the moves.
     static func organize(

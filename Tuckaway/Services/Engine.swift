@@ -32,7 +32,7 @@ final class Engine: @unchecked Sendable {
     private let continuation: AsyncStream<Report>.Continuation
 
     // Utility QoS keeps file work off the performance cores and lets the OS throttle its I/O.
-    private let queue = DispatchQueue(label: "com.kawish.Tuckaway.engine", qos: .utility)
+    private let queue = DispatchQueue(label: "Tuckaway.engine", qos: .utility)
     private var watches: [UUID: Watch] = [:]
     private var ai = AIConfig()
     private var apiKey = ""
@@ -46,7 +46,7 @@ final class Engine: @unchecked Sendable {
     private var cooldown: [URL: Date] = [:]
     /// Failures in a row per folder, for the backoff.
     private var failures: [URL: Int] = [:]
-    private let log = Logger(subsystem: "com.kawish.Tuckaway", category: "engine")
+    private let log = Logger(subsystem: "Tuckaway", category: "engine")
 
     init() {
         (reports, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(8))

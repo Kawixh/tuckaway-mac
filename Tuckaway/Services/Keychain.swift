@@ -4,7 +4,7 @@ import Security
 /// Stores one secret string per account in the login keychain.
 enum Keychain {
     /// The bundle id, so test builds never touch the real key.
-    private static let service = Bundle.main.bundleIdentifier ?? "com.kawish.Tuckaway"
+    private static let service = Bundle.main.bundleIdentifier ?? "Tuckaway"
 
     static func read(_ account: String) -> String {
         let done = Trace.begin() // can block on a macOS password prompt
