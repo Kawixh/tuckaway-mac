@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds a universal Release of Tuckaway and packages it in dist/<version>/ with the signed feed that installed copies update from.
-# Raise MARKETING_VERSION in the project first. Needs the key made by Sparkle's `generate_keys --account tuckaway`.
+# Raise MARKETING_VERSION in the project and add the version to CHANGELOG.md first. Needs the key made by Sparkle's `generate_keys --account tuckaway`.
 # Signs with the Developer ID certificate in the keychain and has Apple notarize the disk image, so it opens on any Mac without a warning.
 # Needs the login saved by `xcrun notarytool store-credentials notary`.
 set -e
@@ -27,12 +27,17 @@ sign -o runtime --entitlements "$entitlements" "$app"
 codesign --verify --deep --strict "$app"
 version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
 
-stage=$(mktemp -d)
-cp -R "$app" "$stage/"
-ln -s /Applications "$stage/Applications"
 out="dist/$version"
 rm -rf "$out"
 mkdir -p "$out"
+# Named like the disk image, so the feed shows these notes in the update window.
+notes="$out/Tuckaway-$version.md"
+awk -v v="$version" '/^## /{on = $2 == v; next} on' CHANGELOG.md | sed '1{/^$/d;}' > "$notes"
+grep -q . "$notes" || { echo "CHANGELOG.md has nothing for $version" >&2; exit 1; }
+
+stage=$(mktemp -d)
+cp -R "$app" "$stage/"
+ln -s /Applications "$stage/Applications"
 hdiutil create -volname "Tuckaway $version" -srcfolder "$stage" -format UDZO -quiet "$out/Tuckaway-$version.dmg"
 rm -rf "$stage"
 
@@ -43,7 +48,7 @@ xcrun notarytool submit "$dmg" --keychain-profile notary --wait
 xcrun stapler staple "$dmg" || { echo "Not notarized. For the reason: xcrun notarytool log <id above> --keychain-profile notary" >&2; exit 1; }
 spctl --assess --type open --context context:primary-signature "$dmg"
 
-build/release/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast --account tuckaway --maximum-deltas 0 \
+build/release/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast --account tuckaway --maximum-deltas 0 --embed-release-notes \
     --download-url-prefix "https://github.com/Kawixh/tuckaway-mac/releases/download/v$version/" "$out"
 echo "Built $out. To publish it to everyone, push main and run:"
-echo "gh release create v$version $out/Tuckaway-$version.dmg $out/appcast.xml -R Kawixh/tuckaway-mac --title 'Tuckaway $version' --generate-notes"
+echo "gh release create v$version $out/Tuckaway-$version.dmg $out/appcast.xml -R Kawixh/tuckaway-mac --title 'Tuckaway $version' --notes-file $notes"
