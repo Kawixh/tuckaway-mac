@@ -9,14 +9,14 @@ struct RuleDraft: Identifiable {
 
 /// A name and one row per thing to skip, so nobody has to write JSON.
 struct RuleEditor: View {
-    private enum Kind: CaseIterable {
+    enum Kind: CaseIterable {
         case foldersNamed, foldersContaining, filesNamed
 
         var title: String {
             switch self {
-            case .foldersNamed: "Folders named"
-            case .foldersContaining: "Folders containing"
-            case .filesNamed: "Files named"
+            case .foldersNamed: "Folders Named"
+            case .foldersContaining: "Folders Containing"
+            case .filesNamed: "Files Named"
             }
         }
 
@@ -83,7 +83,7 @@ struct RuleEditor: View {
                     }
                     if !model.folders.isEmpty || folders != nil {
                         HStack(spacing: 8) {
-                            Text("Use in")
+                            Text("Use In")
                                 .frame(width: Self.labelWidth, alignment: .leading)
                                 .accessibilityHidden(true)
                             Menu(RuleFolderItems.summary(folders)) {
@@ -91,7 +91,7 @@ struct RuleEditor: View {
                             }
                             .fixedSize()
                             .padding(.leading, -6) // lines its title up with the text in the fields
-                            .accessibilityLabel("Use in")
+                            .accessibilityLabel("Use In")
                             .accessibilityValue(RuleFolderItems.summary(folders))
                         }
                     }
@@ -126,7 +126,7 @@ struct RuleEditor: View {
                     Button("Add Another", systemImage: "plus", action: add)
                         .buttonStyle(.borderless)
                 } header: {
-                    Text("Leave alone")
+                    Text("Leave Alone")
                 } footer: {
                     Text("Use * for any text, like *.psd. To pick one place, write its path inside the watched folder, like Work/Clients.")
                         .foregroundStyle(.secondary)
@@ -166,7 +166,7 @@ struct RuleEditor: View {
                 }
             }
         } header: {
-            Text("Describe it to AI")
+            Text("Describe It to AI")
         } footer: {
             Text("Only this text is sent to OpenRouter (\(model.ai.model?.shortName ?? "")). Check the names it adds before you save.")
                 .foregroundStyle(.secondary)

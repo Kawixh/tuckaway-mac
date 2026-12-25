@@ -11,9 +11,13 @@ struct TuckawayApp: App {
             MenuContent(model: model)
         }
 
-        Settings {
+        // Not a Settings scene: that can't be resized or minimized, and centers the title above the toolbar.
+        Window("Settings", id: SettingsView.windowID) {
             SettingsView(model: model, updater: updater)
         }
-        .windowResizability(.contentMinSize)
+        .windowResizability(.contentSize)
+        .defaultSize(width: 740, height: 680)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
     }
 }

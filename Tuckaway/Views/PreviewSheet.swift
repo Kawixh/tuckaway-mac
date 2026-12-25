@@ -26,17 +26,17 @@ struct PreviewSheet: View {
             Form {
                 Section {
                     Picker("Sort", selection: $draft.depth) {
-                        Text("Top level only").tag(WatchedFolder.Depth.thisFolderOnly)
-                        Text("Include subfolders").tag(WatchedFolder.Depth.deep)
+                        Text("Top Level Only").tag(WatchedFolder.Depth.thisFolderOnly)
+                        Text("Include Subfolders").tag(WatchedFolder.Depth.deep)
                     }
                     if model.ai.isOn {
                         Picker("Folders", selection: aiChoice) {
-                            Text("By file type").tag(AIChoice.off)
-                            Text("AI, inside each type").tag(AIChoice.subfolders)
-                            Text("AI, by topic").tag(AIChoice.ownFolders)
+                            Text("By File Type").tag(AIChoice.off)
+                            Text("AI, Inside Each Type").tag(AIChoice.subfolders)
+                            Text("AI, by Topic").tag(AIChoice.ownFolders)
                         }
                         if draft.aiSort != nil {
-                            Toggle("Read text inside files", isOn: Binding(
+                            Toggle("Read Text Inside Files", isOn: Binding(
                                 get: { draft.aiSort?.readsContents ?? false },
                                 set: { draft.aiSort?.readsContents = $0 }
                             ))

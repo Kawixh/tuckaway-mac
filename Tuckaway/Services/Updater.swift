@@ -50,6 +50,6 @@ final class Updater: NSObject, SPUUpdaterDelegate {
 
 extension NSApplication {
     var settingsWindow: NSWindow? {
-        windows.first { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" }
+        windows.first { $0.identifier?.rawValue.hasPrefix(SettingsView.windowID) == true }
     }
 }

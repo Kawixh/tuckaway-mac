@@ -1,38 +1,31 @@
 import SwiftUI
 
 /// What goes into the diagnostic log, and where the log is.
-struct DeveloperView: View {
+struct LogsSection: View {
     @AppStorage(Trace.Keys.isOn) private var isOn = true
     @AppStorage(Trace.Keys.level) private var level = Trace.Level.debug
 
     var body: some View {
         let _ = Trace.render(Self.self)
-        Form {
-            Section("Logs") {
-                Toggle(isOn: $isOn) {
-                    Text("Save logs")
-                    Text("Logs stay on this Mac and never include file names or contents.")
-                }
-                Picker(selection: $level) {
+        Section("Logs") {
+            Toggle(isOn: $isOn) {
+                Text("Save Logs")
+                Text("Logs stay on this Mac and never include file names or contents.")
+            }
+            if isOn {
+                Picker("Log Level", selection: $level) {
                     ForEach(Trace.Level.allCases, id: \.self) { Text($0.title) }
-                } label: {
-                    Text("Log level")
-                    Text(level.explanation)
                 }
-                .disabled(!isOn)
-                LabeledContent {
-                    Button("Copy Path") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(Trace.file.path, forType: .string)
-                    }
-                } label: {
-                    Text("Log file")
-                    Text(Trace.file.path).textSelection(.enabled)
+                .help(level.explanation)
+            }
+            LabeledContent("Log File") {
+                Button("Copy Path") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(Trace.file.path, forType: .string)
                 }
             }
+            .help(Trace.file.path)
         }
-        .formStyle(.grouped)
-        .navigationTitle("Developer")
     }
 }
 

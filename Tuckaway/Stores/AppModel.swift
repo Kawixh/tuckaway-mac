@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import SwiftUI
 
 /// App-wide state. Cheap UI bookkeeping only; all file work happens in `Engine`.
 @MainActor @Observable
@@ -100,6 +101,13 @@ final class AppModel {
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
         guard let bookmark = try? url.bookmarkData(options: .withSecurityScope) else { return nil }
         return WatchedFolder(id: UUID(), path: url.path, bookmark: bookmark, depth: .thisFolderOnly)
+    }
+
+    /// Looks the folder up by id, because its page can outlive it while sliding away.
+    func binding(to folder: WatchedFolder) -> Binding<WatchedFolder> {
+        Binding(get: { self.folders.first { $0.id == folder.id } ?? folder }, set: { new in
+            if let index = self.folders.firstIndex(where: { $0.id == folder.id }) { self.folders[index] = new }
+        })
     }
 
     func remove(_ folder: WatchedFolder) {

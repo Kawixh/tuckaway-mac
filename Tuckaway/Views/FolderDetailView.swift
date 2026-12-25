@@ -11,11 +11,12 @@ struct FolderDetailView: View {
     @State private var draft: WatchedFolder?
 
     @State private var scanFailed = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = Trace.render(Self.self)
         Form {
+            sortingSection
+
             Section {
                 LabeledContent("Location") {
                     Text(folder.path)
@@ -23,59 +24,22 @@ struct FolderDetailView: View {
                         .lineLimit(1)
                         .textSelection(.enabled)
                 }
-            }
-
-            sortingSection
-
-            Section {
                 if scanFailed {
-                    Text(WatchedFolder.unreadableMessage)
-                        .foregroundStyle(.secondary)
+                    Text(WatchedFolder.unreadableMessage).foregroundStyle(.orange)
                 } else {
-                    stat("Size", stats.map { $0.bytes.formatted(.byteCount(style: .file)) })
-                    stat("Files", stats.map { $0.files.formatted() })
-                    stat("Folders", stats.map { $0.folders.formatted() })
-                }
-            } header: {
-                HStack {
-                    Text("Contents")
-                    Spacer()
-                    // Only on the first count; a recount swaps the numbers quietly.
-                    if stats == nil, !scanFailed {
-                        ProgressView().controlSize(.mini)
-                        Text("Counting…")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-            }
-
-            if !scanFailed {
-                Section("Categories") {
-                    if let stats, stats.categories.isEmpty {
-                        Text("No files yet").foregroundStyle(.secondary)
-                    } else if stats == nil {
-                        Text("Looking for files…").foregroundStyle(.secondary)
-                    }
-                    ForEach(categories, id: \.key) { category, tally in
-                        LabeledContent {
-                            Text("\(tally.files.formatted()) \(tally.files == 1 ? "file" : "files") · \(tally.bytes.formatted(.byteCount(style: .file)))")
+                    LabeledContent("Contents") {
+                        if let stats {
+                            Text("\(stats.files.formatted()) \(stats.files == 1 ? "file" : "files"), \(stats.bytes.formatted(.byteCount(style: .file)))")
                                 .monospacedDigit()
-                        } label: {
-                            Label(category.rawValue, systemImage: category.symbol)
+                        } else {
+                            ProgressView().controlSize(.small).accessibilityLabel("Counting files")
                         }
                     }
                 }
-            }
-
-            Section {
-                HStack {
-                    Button("Show in Finder") {
-                        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder.path)
-                    }
-                    Spacer()
-                    Button("Stop Watching", role: .destructive, action: onRemove)
+            } footer: {
+                SectionButtons {
+                    Button("Stop Watching", action: onRemove)
+                    Button("Show in Finder") { folder.showInFinder() }
                 }
             }
         }
@@ -83,8 +47,6 @@ struct FolderDetailView: View {
         .sheet(item: $draft) { proposed in
             PreviewSheet(model: model, draft: proposed, isNew: false) { folder = $0 }
         }
-        // Categories slide into their new order after a recount, instead of jumping.
-        .animation(reduceMotion ? nil : .snappy, value: categories.map(\.key))
         .navigationTitle(folder.name)
         .task(id: refreshKey) { await scan() }
     }
@@ -92,17 +54,17 @@ struct FolderDetailView: View {
     private var sortingSection: some View {
         Section {
             Picker("Sort", selection: proposing(\.depth)) {
-                Text("Top level only").tag(WatchedFolder.Depth.thisFolderOnly)
-                Text("Include subfolders").tag(WatchedFolder.Depth.deep)
+                Text("Top Level Only").tag(WatchedFolder.Depth.thisFolderOnly)
+                Text("Include Subfolders").tag(WatchedFolder.Depth.deep)
             }
             if model.ai.isOn {
                 Picker("Folders", selection: proposing(\.aiSort)) {
-                    Text("By file type").tag(WatchedFolder.AISort?.none)
-                    Text("AI, inside each type").tag(Optional(aiSort(.subfolders)))
-                    Text("AI, by topic").tag(Optional(aiSort(.ownFolders)))
+                    Text("By File Type").tag(WatchedFolder.AISort?.none)
+                    Text("AI, Inside Each Type").tag(Optional(aiSort(.subfolders)))
+                    Text("AI, by Topic").tag(Optional(aiSort(.ownFolders)))
                 }
                 if folder.aiSort != nil {
-                    Toggle("Read text inside files", isOn: Binding(
+                    Toggle("Read Text Inside Files", isOn: Binding(
                         get: { folder.aiSort?.readsContents ?? false },
                         set: { on in propose { $0.aiSort?.readsContents = on } }
                     ))
@@ -112,15 +74,13 @@ struct FolderDetailView: View {
                         .foregroundStyle(.orange)
                 }
             }
-            LabeledContent {
+            LabeledContent("Files to Move") {
                 Button("Preview…") { draft = folder }
-            } label: {
-                Text("What would move now")
             }
         } header: {
             Text("Sorting")
         } footer: {
-            Text(sortingFooter).foregroundStyle(.secondary)
+            if let aiFooter { Text(aiFooter).foregroundStyle(.secondary) }
         }
     }
 
@@ -140,23 +100,17 @@ struct FolderDetailView: View {
         .init(style: style, readsContents: folder.aiSort?.readsContents ?? false)
     }
 
-    private var sortingFooter: String {
-        let depth = folder.depth == .deep ? "Files in subfolders are sorted too." : "Subfolders are left as they are."
-        guard model.ai.isOn, let sort = folder.aiSort else { return "\(depth) Changes show a preview before they apply." }
+    /// What the AI reads and where it goes. Nil when AI doesn't sort this folder.
+    private var aiFooter: String? {
+        guard model.ai.isOn, let sort = folder.aiSort else { return nil }
         let source = sort.readsContents ? "names and the start of PDFs and text files" : "names"
-        let route = switch model.ai.provider {
+        return switch model.ai.provider {
         case .apple: "Apple Intelligence reads file \(source) on this Mac."
         case .openRouter: "File \(source) are sent to OpenRouter (\(model.ai.model?.name ?? "no model chosen yet"))."
         }
-        return "\(depth) \(route) Changes show a preview before they apply."
     }
 
     private var stats: FolderStats? { model.folderStats[folder.id] }
-
-    /// Biggest first.
-    private var categories: [(key: Category, value: FolderStats.Tally)] {
-        stats?.categories.sorted { $0.value.bytes > $1.value.bytes } ?? []
-    }
 
     private func scan() async {
         Trace.call()
@@ -167,26 +121,5 @@ struct FolderDetailView: View {
         guard !Task.isCancelled else { return }
         scanFailed = result == nil
         model.folderStats[folder.id] = result
-    }
-
-    private func stat(_ title: String, _ value: String?) -> some View {
-        LabeledContent(title) {
-            if let value { Text(value).monospacedDigit() } else { ProgressView().controlSize(.small) }
-        }
-    }
-}
-
-private extension Category {
-    var symbol: String {
-        switch self {
-        case .images: "photo"
-        case .videos: "film"
-        case .audio: "music.note"
-        case .documents: "doc.text"
-        case .archives: "archivebox"
-        case .installers: "shippingbox"
-        case .code: "chevron.left.forwardslash.chevron.right"
-        case .other: "questionmark.folder"
-        }
     }
 }

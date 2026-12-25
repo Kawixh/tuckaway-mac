@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Which AI sorts files for folders that have AI sorting on.
-struct AISettingsSection: View {
+struct AISettingsView: View {
     @Bindable var model: AppModel
     @State private var isPickingModel = false
     @State private var signIn: Task<Void, Never>?
@@ -9,14 +9,17 @@ struct AISettingsSection: View {
 
     var body: some View {
         let _ = Trace.render(Self.self)
-        Section {
-            Toggle("Sort with AI", isOn: $model.ai.isOn)
-            if model.ai.isOn { providerRows }
-        } header: {
-            Text("AI Sorting")
-        } footer: {
-            Text(footer).foregroundStyle(.secondary)
+        Form {
+            SettingsHeader(pane: .ai, text: "Name folders by what files are about, not only by their type. You choose which folders use it.")
+            Section {
+                Toggle("Sort with AI", isOn: $model.ai.isOn)
+                if model.ai.isOn { providerRows }
+            } footer: {
+                if model.ai.isOn { Text(footer).foregroundStyle(.secondary) }
+            }
         }
+        .formStyle(.grouped)
+        .navigationTitle("AI Sorting")
         .sheet(isPresented: $isPickingModel) {
             ModelPickerView(currentID: model.ai.model?.id) { picked, provider in
                 model.ai.model = picked
@@ -27,7 +30,7 @@ struct AISettingsSection: View {
     }
 
     @ViewBuilder private var providerRows: some View {
-        Picker("Runs on", selection: $model.ai.provider) {
+        Picker("Runs On", selection: $model.ai.provider) {
             Text("This Mac (Apple Intelligence)").tag(AIConfig.Provider.apple)
             Text("OpenRouter (cloud)").tag(AIConfig.Provider.openRouter)
         }
@@ -62,7 +65,7 @@ struct AISettingsSection: View {
                     }
                 if let efforts = chosen.efforts {
                     Picker("Reasoning", selection: $model.ai.effort) {
-                        Text("Model default").tag(String?.none)
+                        Text("Model Default").tag(String?.none)
                         ForEach(efforts, id: \.self) { Text(effortName($0)).tag(Optional($0)) }
                     }
                 }
@@ -83,7 +86,7 @@ struct AISettingsSection: View {
                     Button("Sign In with OpenRouter…") { startSignIn() }
                 }
             }
-            SecureField("Or paste a key", text: $model.openRouterKey, prompt: Text("sk-or-…"))
+            SecureField("Or Paste a Key", text: $model.openRouterKey, prompt: Text("sk-or-…"))
             if let signInError {
                 Text(signInError).foregroundStyle(.red)
             }
@@ -91,8 +94,8 @@ struct AISettingsSection: View {
             LabeledContent {
                 Button("Remove Key") { model.openRouterKey = "" }
             } label: {
-                Text("API key")
-                Text("Saved in your keychain. Removing it here doesn't delete it on OpenRouter.")
+                Text("API Key")
+                Text("Removing it here doesn't delete it on OpenRouter.")
             }
         }
     }
@@ -133,10 +136,7 @@ struct AISettingsSection: View {
     }
 
     private var footer: String {
-        guard model.ai.isOn else {
-            return "Folders sort by file type. Turn this on to let AI name folders by what files are about, then choose which folders use it."
-        }
-        return switch model.ai.provider {
+        switch model.ai.provider {
         case .apple: "Runs on this Mac. File names and text never leave it."
         case .openRouter: "File names, and text from files when a folder allows it, are sent to OpenRouter and the model's provider."
         }
@@ -149,7 +149,7 @@ struct AISettingsSection: View {
     private func effortName(_ effort: String) -> String {
         switch effort {
         case "none": "Off"
-        case "xhigh": "Extra high"
+        case "xhigh": "Extra High"
         default: effort.capitalized
         }
     }

@@ -1,120 +1,136 @@
 import SwiftUI
 
 struct SettingsView: View {
-    enum Pane: Hashable {
-        case general
-        case skipRules
-        case developer
-        case about
+    static let windowID = "settings"
+
+    /// A page opened from a pane.
+    enum Page: Hashable {
         case folder(UUID)
+        case rule(String)
     }
 
-    @Bindable var model: AppModel
+    private struct Place: Equatable {
+        var pane = SettingsPane.folders
+        var path: [Page] = []
+    }
+
+    let model: AppModel
     let updater: Updater
-    @State private var selection: Pane? = .general
-    @State private var isPickingFolder = false
-    /// A picked folder waiting in the preview sheet; it's only added once confirmed.
-    @State private var pendingFolder: WatchedFolder?
+    @State private var place = Place()
+    /// Where the back and forward buttons lead, nearest last. They cross panes, as in System Settings.
+    @State private var back: [Place] = []
+    @State private var forward: [Place] = []
+    @State private var search = ""
+    @FocusState private var isSidebarFocused: Bool
 
     var body: some View {
         let _ = Trace.render(Self.self)
         NavigationSplitView {
-            List(selection: $selection) {
-                Label("General", systemImage: "gearshape").tag(Pane.general)
-                Label("Skip Rules", systemImage: "hand.raised").tag(Pane.skipRules)
-                Label("Developer", systemImage: "hammer").tag(Pane.developer)
-                Label("About", systemImage: "info.circle").tag(Pane.about)
-
-                Section("Folders") {
-                    ForEach(model.folders) { folder in
-                        Label(folder.name, systemImage: "folder")
-                            .tag(Pane.folder(folder.id))
-                            .contextMenu {
-                                Button("Remove \(folder.name)", role: .destructive) { remove(folder) }
+            List(selection: Binding(get: { place.pane }, set: { if let pane = $0 { go(to: Place(pane: pane)) } })) {
+                ForEach(SettingsPane.groups, id: \.self) { group in
+                    Section {
+                        ForEach(group.filter { $0.matches(search) }, id: \.self) { pane in
+                            Label {
+                                Text(pane.title)
+                            } icon: {
+                                SettingsIcon(pane: pane, size: 20)
                             }
+                        }
                     }
                 }
             }
-            .onDeleteCommand { if let folder = selectedFolder { remove(folder) } }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack {
-                    addButton
-                    Spacer()
+            .focused($isSidebarFocused)
+            .overlay {
+                if !SettingsPane.allCases.contains(where: { $0.matches(search) }) {
+                    Text("No Results").foregroundStyle(.secondary)
                 }
-                .padding(10)
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200)
+            .searchable(text: $search, placement: .sidebar, prompt: "Search")
             .toolbar(removing: .sidebarToggle)
+            .navigationSplitViewColumnWidth(232)
         } detail: {
-            if let folder = selectedFolder, let index = model.folders.firstIndex(of: folder) {
-                FolderDetailView(
-                    folder: $model.folders[index], model: model, refreshKey: model.activity.first?.id
-                ) { remove(folder) }
-                    .id(folder.id)
-            } else if selection == .skipRules {
-                SkipRulesView(model: model)
-            } else if selection == .developer {
-                DeveloperView()
-            } else if selection == .about {
-                AboutView(updater: updater)
-            } else {
-                GeneralSettingsView(model: model)
-            }
-        }
-        .frame(minWidth: 680, minHeight: 460)
-        .fileImporter(isPresented: $isPickingFolder, allowedContentTypes: [.folder]) { result in
-            guard case .success(let url) = result else { return }
-            if let existing = model.folders.first(where: { $0.path == url.path }) {
-                selection = .folder(existing.id)
-            } else {
-                pendingFolder = model.newFolder(at: url)
-            }
-        }
-        .sheet(item: $pendingFolder) { folder in
-            PreviewSheet(model: model, draft: folder, isNew: true) { confirmed in
-                model.folders.append(confirmed)
-                selection = .folder(confirmed.id)
-            }
-        }
-    }
-
-    @ViewBuilder private var addButton: some View {
-        let button = Button("Add Folder…", systemImage: "plus") { isPickingFolder = true }
-            .labelStyle(.iconOnly)
-            .help("Add a folder to watch")
-        if #available(macOS 26, *) {
-            button.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
-        } else {
-            button.buttonStyle(.borderless)
-        }
-    }
-
-    private var selectedFolder: WatchedFolder? {
-        guard case .folder(let id) = selection else { return nil }
-        return model.folders.first { $0.id == id }
-    }
-
-    private func remove(_ folder: WatchedFolder) {
-        if selection == .folder(folder.id) { selection = .general }
-        model.remove(folder)
-    }
-}
-
-private struct GeneralSettingsView: View {
-    @Bindable var model: AppModel
-
-    var body: some View {
-        let _ = Trace.render(Self.self)
-        Form {
-            AISettingsSection(model: model)
-            if model.folders.isEmpty {
-                Section {
-                    Text("Add a folder with the + button. Tuckaway shows what it would move before anything moves.")
-                        .foregroundStyle(.secondary)
+            NavigationStack(path: path) {
+                Group {
+                    switch place.pane {
+                    case .folders: FoldersView(model: model, path: path)
+                    case .skipRules: SkipRulesView(model: model, path: path)
+                    case .ai: AISettingsView(model: model)
+                    case .general: GeneralSettingsView(updater: updater)
+                    case .about: AboutView()
+                    }
+                }
+                .toolbar { history }
+                .navigationDestination(for: Page.self) { page in
+                    opened(page)
+                        .navigationBarBackButtonHidden() // the history buttons replace it
+                        .toolbar { history } // an opened page brings its own toolbar
                 }
             }
+            .id(place.pane) // a stack that outlives its pane clears the path when going back to an open page
+            .contentMargins(.top, -8, for: .scrollContent) // System Settings starts higher than forms do
+            .navigationSplitViewColumnWidth(508)
         }
-        .formStyle(.grouped)
-        .navigationTitle("General")
+        // The selected pane is blue only while the sidebar has focus, which would otherwise go to the first control.
+        .onAppear { isSidebarFocused = true }
+        // The width of System Settings, and any height.
+        .frame(width: 740)
+        .frame(minHeight: 470, maxHeight: .infinity)
+    }
+
+    private var path: Binding<[Page]> {
+        Binding(get: { place.path }, set: { go(to: Place(pane: place.pane, path: $0)) })
+    }
+
+    @ViewBuilder private func opened(_ page: Page) -> some View {
+        switch page {
+        case .folder(let id):
+            if let folder = model.folders.first(where: { $0.id == id }) {
+                FolderDetailView(folder: model.binding(to: folder), model: model, refreshKey: model.activity.first?.id) {
+                    path.wrappedValue = []
+                    model.remove(folder)
+                }
+            }
+        case .rule(let id):
+            if let entry = model.rules.first(where: { $0.id == id }) { RuleDetailView(entry: entry, model: model) }
+        }
+    }
+
+    // MARK: - History
+
+    private var history: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            Button("Back", systemImage: "chevron.left") { step(from: &back, to: &forward) }
+                .keyboardShortcut("[")
+                .disabled(!back.contains(where: isReachable))
+            Button("Forward", systemImage: "chevron.right") { step(from: &forward, to: &back) }
+                .keyboardShortcut("]")
+                .disabled(!forward.contains(where: isReachable))
+        }
+    }
+
+    private func go(to new: Place) {
+        guard new != place else { return }
+        back.append(place)
+        forward = []
+        place = new
+    }
+
+    private func step(from source: inout [Place], to other: inout [Place]) {
+        while let next = source.popLast() {
+            guard isReachable(next) else { continue }
+            other.append(place)
+            place = next
+            return
+        }
+    }
+
+    /// False for the page of a folder or rule that's gone, and for where the user already is.
+    private func isReachable(_ other: Place) -> Bool {
+        other != place && other.path.allSatisfy { page in
+            switch page {
+            case .folder(let id): model.folders.contains { $0.id == id }
+            case .rule(let id): model.rules.contains { $0.id == id }
+            }
+        }
     }
 }

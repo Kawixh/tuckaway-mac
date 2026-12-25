@@ -2,7 +2,7 @@ import SwiftUI
 
 struct MenuContent: View {
     @Bindable var model: AppModel
-    @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let _ = Trace.render(Self.self)
@@ -25,8 +25,8 @@ struct MenuContent: View {
         Button("Settings…") {
             // A menu bar app is never frontmost, so bring it forward or the window opens behind others.
             NSApp.activate()
-            openSettings()
-            // openSettings() leaves an already open window where it is, so raise it once any new window exists.
+            openWindow(id: SettingsView.windowID)
+            // openWindow leaves an already open window where it is, so raise it once any new window exists.
             DispatchQueue.main.async {
                 let window = NSApp.settingsWindow
                 window?.makeKeyAndOrderFront(nil)

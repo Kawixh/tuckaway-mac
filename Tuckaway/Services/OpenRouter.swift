@@ -120,7 +120,7 @@ enum OpenRouter {
 
     /// Sends one chat request and returns the reply text.
     static func complete(system: String, user: String, schema: [String: Any]?, config: AIConfig, apiKey: String) async throws -> String {
-        guard let model = config.model else { throw Failure(message: "Choose an OpenRouter model in Settings → General.") }
+        guard let model = config.model else { throw Failure(message: "Choose an OpenRouter model in Settings → AI Sorting.") }
         var body: [String: Any] = [
             "model": model.id,
             "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
@@ -169,7 +169,7 @@ enum OpenRouter {
         status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             switch status {
-            case 401: throw Failure(message: "OpenRouter didn't accept the API key. Remove it in Settings → General and sign in again.")
+            case 401: throw Failure(message: "OpenRouter didn't accept the API key. Remove it in Settings → AI Sorting and sign in again.")
             case 402: throw Failure(message: "Your OpenRouter account is out of credits.")
             default:
                 let detail = (try? decoder.decode(ErrorBody.self, from: data))?.error.message ?? "HTTP \(status)"

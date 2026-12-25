@@ -2,15 +2,9 @@ import Foundation
 
 /// What a folder holds, counted all the way down.
 struct FolderStats: Sendable {
-    struct Tally: Sendable {
-        var files = 0
-        var bytes: Int64 = 0
-    }
-
     var bytes: Int64 = 0
     var files = 0
     var folders = 0
-    var categories: [Category: Tally] = [:]
 }
 
 /// Synchronous disk walk. Call it off the main thread.
@@ -56,9 +50,6 @@ enum FolderScanner {
             if isPackage { walk.skipDescendants() }
             stats.files += 1
             stats.bytes += bytes
-            let category = Category(fileURL: item) ?? .other
-            stats.categories[category, default: .init()].files += 1
-            stats.categories[category, default: .init()].bytes += bytes
         }
         return stats
     }

@@ -160,7 +160,7 @@ enum AISorter {
             }
             picks = match(answers, to: names)
         case .openRouter:
-            guard !apiKey.isEmpty else { throw OpenRouter.Failure(message: "Add your OpenRouter API key in Settings → General.") }
+            guard !apiKey.isEmpty else { throw OpenRouter.Failure(message: "Add your OpenRouter API key in Settings → AI Sorting.") }
             let reply = try await OpenRouter.complete(system: instructions(for: style), user: prompt, schema: schema, config: config, apiKey: apiKey)
             picks = parse(reply)
         }

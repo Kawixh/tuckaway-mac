@@ -15,7 +15,7 @@ enum Trace {
         case errors, warnings, info, debug
     }
 
-    /// Settings → Developer writes these; they are read for every line, so changes apply at once.
+    /// Settings → General writes these; they are read for every line, so changes apply at once.
     enum Keys {
         static let isOn = "logsEnabled"
         static let level = "logLevel"
