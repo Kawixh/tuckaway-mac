@@ -45,9 +45,7 @@ You need macOS 15 or later.
 
 1. [Download the latest version](https://github.com/Kawixh/tuckaway-mac/releases/latest). Pick the file that ends in `.dmg`.
 2. Open it and drag Tuckaway into **Applications**.
-3. Open Tuckaway. The first time, your Mac will say it can't check the app. See below.
-
-**Why the warning?** Apple checks apps from developers who pay for its yearly program, and Tuckaway isn't in it yet. If you're happy to go ahead, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. The code is all here if you, or a friend who codes, want to look first.
+3. Open Tuckaway. If your Mac asks whether to open an app from the internet, click **Open**.
 
 After that, Tuckaway updates itself. You can turn that off in **Settings → About**.
 
