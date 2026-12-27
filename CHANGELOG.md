@@ -2,7 +2,7 @@
 
 What's new in each version of Tuckaway, newest first.
 
-## 1.4 (2026-12-26)
+## 1.4 (2026-12-27)
 
 Settings now looks and works like System Settings on your Mac.
 
